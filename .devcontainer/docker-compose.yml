@@ -29,6 +29,11 @@ services:
       - vela-opencode:/home/node/.vela-opencode
       - vela-android-gradle:/home/node/.gradle
       - vela-android-user:/home/node/.android
+      - type: bind
+        source: ${HOME}/.config/gh
+        target: /home/node/.config/gh
+        bind:
+          create_host_path: false
       # Reuse the existing host signing identity without exposing the rest of ~/.android.
       # A missing source must fail rather than create a directory or a replacement key.
       - type: bind

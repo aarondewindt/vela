@@ -5,10 +5,8 @@
 	"workspaceFolder": "/workspaces/vela",
 	"shutdownAction": "stopCompose",
 	"remoteUser": "node",
-	"mounts": [
-		"source=${localEnv:HOME}/.config/gh,target=/home/node/.config/gh,type=bind,consistency=cached"
-	],
-	"initializeCommand": ["bash", ".devcontainer/scripts/prepare-adb-directory.sh"],
+	"mounts": [],
+	"initializeCommand": ["bash", ".devcontainer/scripts/prepare-adb-directory.sh", "bash", ".devcontainer/prepare-codex-dir.sh", "bash", ".devcontainer/prepare-gh-config.sh"],
 	"postCreateCommand": "bash .devcontainer/scripts/android-cache-permissions.sh && yarn install",
 	"postStartCommand": "python3 .devcontainer/scripts/container-adb-relay.py --start && docker compose -f .devcontainer/docker-compose.inner.yml up -d --build",
 	"forwardPorts": [3000, 5050],
