@@ -12,7 +12,6 @@ import {
   cancelDraftSchema,
   draftCommandSchema,
   draftStateSchema,
-  slotDraftSchema,
   type DraftState,
 } from "./schema";
 import {
@@ -43,7 +42,7 @@ export async function draftTransaction<T>(
       async (tx) => {
         if (write) {
           await tx.$executeRaw`SET LOCAL lock_timeout = '5s'`;
-          await tx.$executeRaw`LOCK TABLE "user", "themes", "tasks", "task_dependencies", "task_occurrences", "availability_windows", "day_overrides", "date_availability_windows", "availability_templates", "availability_template_slots", "availability_template_revisions", "availability_template_revision_slots", "weekly_availability_assignments", "date_availability_overrides", "date_availability_slots", "planner_timezone_periods", "calendar_events", "planner_generation_settings", "daily_plans", "daily_blocks", "daily_plan_category_slots", "planning_proposals", "planner_drafts", "planner_draft_revisions", "planner_draft_requests" IN SHARE ROW EXCLUSIVE MODE`;
+          await tx.$executeRaw`LOCK TABLE "user", "themes", "tasks", "task_dependencies", "task_occurrences", "availability_windows", "day_overrides", "date_availability_windows", "availability_templates", "availability_template_slots", "availability_template_revisions", "availability_template_revision_slots", "weekly_availability_assignments", "date_availability_overrides", "date_availability_slots", "planner_timezone_periods", "calendar_events", "planner_generation_settings", "daily_plans", "daily_blocks", "planning_proposals", "planner_drafts", "planner_draft_revisions", "planner_draft_requests" IN SHARE ROW EXCLUSIVE MODE`;
         }
         return operation(tx);
       },
@@ -208,45 +207,6 @@ async function append(
 }
 
 export const draftService = {
-  async slot(userId: string, raw: z.input<typeof slotDraftSchema>) {
-    const input = slotDraftSchema.parse(raw);
-    return request(
-      userId,
-      input,
-      "slot",
-      async (tx, s, row, state) => {
-        assertFresh(row, s, state);
-        const next = draftStateSchema.parse(state);
-        const old = next.slots.find((slot) => slot.id === input.slotId);
-        if (input.action !== "add" && (!old || new Date(old.startsAt) < new Date())) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Choose a future category reservation.",
-          });
-        }
-        next.slots = next.slots.filter((slot) => slot.id !== input.slotId);
-        if (input.action !== "remove") {
-          if (!input.startsAt || !input.endsAt || (!old && !input.category)) {
-            throw new TRPCError({
-              code: "BAD_REQUEST",
-              message: "Choose category and start/end times.",
-            });
-          }
-          next.slots.push({
-            id: old?.id ?? randomUUID(),
-            category: old?.category ?? input.category!,
-            startsAt: input.startsAt,
-            endsAt: input.endsAt,
-            source: "MANUAL",
-          });
-        }
-        validateNet(s, draftStateSchema.parse(row.baseState), next, "manual");
-        const updated = await append(tx, row, next, s, "Edit category reservation");
-        return { draftId: row.id, version: updated.version };
-      },
-      true,
-    );
-  },
   async applyGenerated(
     userId: string,
     raw: Command,
@@ -258,7 +218,6 @@ export const draftService = {
     const command = draftCommandSchema.parse(raw);
     const hasChanges =
       document.operations.length ||
-      document.reservations?.length ||
       document.freeIntervals?.length ||
       document.taskLimits?.length;
     const parsed = hasChanges ? documentSchema.parse(document) : document;
@@ -541,17 +500,6 @@ export const draftService = {
           },
         });
         blockIds[block.id] = created.id;
-      }
-      if (state.slots.length) {
-        await tx.dailyPlanCategorySlot.createMany({
-          data: state.slots.map((slot) => ({
-            ...slot,
-            id: randomUUID(),
-            planId: plan.id,
-            startsAt: new Date(slot.startsAt),
-            endsAt: new Date(slot.endsAt),
-          })),
-        });
       }
       // Scheduling existing work never changes its outcome or task progress. Only
       // new occurrences are materialized above; all existing occurrences are reused.

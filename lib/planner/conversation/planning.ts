@@ -160,7 +160,6 @@ export async function planInstruction(
         operations,
         taskLimits: document?.taskLimits,
         selectionExplanation: document ? selectionExplanation(document) : undefined,
-        reservations: document?.reservations,
         freeIntervals: document?.freeIntervals,
       },
     });
@@ -229,9 +228,6 @@ export async function planInstruction(
             ];
           }),
         ],
-        reservations: priorDocument?.reservations?.filter(
-          (r) => r.endsAt <= startsAt || r.startsAt >= endsAt
-        ),
         freeIntervals: [
           ...(priorDocument?.freeIntervals ?? []),
           { startsAt, endsAt, explanation: instruction.explanation },
@@ -381,12 +377,7 @@ export async function planInstruction(
         operation,
       ];
     }
-    if (
-      !operations.length &&
-      !document.reservations?.length &&
-      !document.freeIntervals?.length &&
-      !document.taskLimits?.length
-    ) {
+    if (!operations.length && !document.freeIntervals?.length && !document.taskLimits?.length) {
       throw new Clarification(
         'This would remove every proposed change. Use Discard conversation preview to keep the current plan.'
       );
@@ -400,7 +391,6 @@ export async function planInstruction(
         taskLimits: document.taskLimits,
         selectionExplanation: selectionExplanation(document),
         operations,
-        reservations: document.reservations,
         freeIntervals: document.freeIntervals,
       },
     });

@@ -70,6 +70,22 @@ try {
   await call('planner.updateTask', { id: task.id, patch: { estimatedMinutes: 30 } });
   await page.goto(`${root}/planner/today`);
   await page.getByRole('button', { name: 'Next day', exact: true }).click();
+  await page.getByRole('button', { name: 'Add leisure', exact: true }).click();
+  const leisureDialog = page.getByRole('dialog', { name: 'Add leisure' });
+  await leisureDialog.getByLabel('Start time').fill('14:00');
+  await leisureDialog.getByLabel('End time').fill('14:30');
+  await leisureDialog.getByRole('button', { name: 'Add to plan' }).click();
+  await page.locator('[aria-label="Editable draft schedule"]').waitFor();
+  const leisureDraft = (await call('plannerDraft.read', { date }, true)).draft;
+  assert(
+    leisureDraft.state.blocks.some(
+      (b) => b.category === 'LEISURE' && b.source === 'MANUAL' && !b.taskId
+    )
+  );
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await page.getByRole('button', { name: 'Cancel draft', exact: true }).click();
+  await page.locator('[aria-label="Editable draft schedule"]').waitFor({ state: 'hidden' });
+  await page.waitForTimeout(500);
   const sidebarTask = page.locator('[draggable="true"]').filter({ hasText: task.title }).first();
   await sidebarTask.waitFor();
   const slot = page.locator('[aria-label="Active schedule"] [aria-label*="11:00:00 - 11:15:00"]');
@@ -188,6 +204,7 @@ try {
     JSON.stringify({
       result: 'passed',
       checks: [
+        'manual taskless leisure creation and undo',
         'real candidate drag/drop creates draft',
         'real event move',
         'both-edge pointer resize',

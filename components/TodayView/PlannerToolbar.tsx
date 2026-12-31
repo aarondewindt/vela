@@ -15,7 +15,6 @@ export function PlannerToolbar({
   accepting,
   onAddTask,
   onGenerate,
-  onAutoFill,
   onRebuild,
   onAccept,
   onUndo,
@@ -31,7 +30,6 @@ export function PlannerToolbar({
   accepting: boolean;
   onAddTask: () => void;
   onGenerate: () => void;
-  onAutoFill: () => void;
   onRebuild: () => void;
   onAccept: () => void;
   onUndo: () => void;
@@ -83,7 +81,6 @@ export function PlannerToolbar({
           </Button>
         </Menu.Target>
         <Menu.Dropdown>
-          <Menu.Item onClick={onAutoFill}>Auto-fill without AI</Menu.Item>
           <Menu.Item onClick={onRebuild}>Rebuild future schedule…</Menu.Item>
           <Menu.Divider />
           <Menu.Item component={Link} href="/settings/planner">

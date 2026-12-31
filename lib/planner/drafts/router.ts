@@ -1,11 +1,5 @@
 import { protectedProcedure, router } from '@/lib/trpc/server';
-import {
-  applyDraftSchema,
-  slotDraftSchema,
-  cancelDraftSchema,
-  draftCommandSchema,
-  draftDateSchema,
-} from './schema';
+import { applyDraftSchema, cancelDraftSchema, draftCommandSchema, draftDateSchema } from './schema';
 import { draftService } from './service';
 import { generateDraftSchema, generateWorkingDraft } from './generation';
 import { manualDraftSchema, editWorkingDraft } from './manual';
@@ -22,9 +16,6 @@ export const draftRouter = router({
   edit: protectedProcedure
     .input(manualDraftSchema)
     .mutation(({ ctx, input }) => editWorkingDraft(ctx.userId, input)),
-  slot: protectedProcedure
-    .input(slotDraftSchema)
-    .mutation(({ ctx, input }) => draftService.slot(ctx.userId, input)),
   generate: protectedProcedure
     .input(generateDraftSchema)
     .mutation(({ ctx, input }) => generateWorkingDraft(ctx.userId, input)),

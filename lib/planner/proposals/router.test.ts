@@ -115,7 +115,7 @@ it('delegates a valid plan review with authenticated ownership and safe defaults
   });
 });
 
-it('uses AI by default for API callers while retaining an explicit deterministic rollback', async () => {
+it('uses AI by default and rejects deterministic task selection', async () => {
   const caller = proposalRouter.createCaller({ userId: 'owner' });
   const requestId = '00000000-0000-4000-8000-000000000001';
   await caller.generate({ requestId, date: '2030-01-07' });
@@ -127,13 +127,7 @@ it('uses AI by default for API callers while retaining an explicit deterministic
     freeTimes: [],
     taskLimits: [],
   });
-  await caller.generate({ requestId, date: '2030-01-07', mode: 'deterministic' });
-  expect(generateDayPlan).toHaveBeenLastCalledWith('owner', {
-    requestId,
-    date: '2030-01-07',
-    mode: 'deterministic',
-    guidance: '',
-    freeTimes: [],
-    taskLimits: [],
-  });
+  await expect(
+    caller.generate({ requestId, date: '2030-01-07', mode: 'deterministic' as never })
+  ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
 });

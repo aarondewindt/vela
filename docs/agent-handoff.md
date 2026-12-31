@@ -2,6 +2,33 @@
 
 This Git-tracked checkpoint records significant unfinished work between agents; it is not chat history. Keep credentials and private user content out of it.
 
+## Planner #124 continuation — 2026-12-31
+
+- Application paths no longer read, create or validate category reservations.
+  The category-slot UI and routes, proposal fields, legacy deterministic scheduler
+  and public Auto-fill are removed. Physical legacy rows/schema remain for the
+  approved #70 destructive cutover; no existing data was modified.
+- AI selection still precedes deterministic placement and validation. Eligible
+  leisure tasks count toward the target; taskless leisure fills the balance in
+  eligible availability. Manual leisure can be added in Today and is protected
+  through normal regeneration. Draft acceptance retains hard consistency checks.
+- Isolated PostgreSQL: 14 draft lifecycle tests and eight availability tests pass.
+  Authenticated Chromium smoke on a disposable owner/database covered manual leisure
+  creation/undo, drag/move/resize, undo/redo, conflicts, acceptance and cancel. A live
+  synthetic qwen3:8b conversation / qwen3:14b scheduler run generated and replaced
+  taskless leisure, preserved a manual override, and left the active plan untouched.
+  These are sampled checks, not guarantees about model behavior.
+- Production build passed with existing attachment tracing warnings. Full Jest passed
+  196 suites / 1,625 tests (7 suites / 53 tests skipped); focused settings, generator
+  and router checks also passed. Authenticated settings verification saved a 15-minute
+  maximum and confirmed the retired short-block control is absent. Repository-wide
+  `yarn test` stops on existing formatting issues, including in modified files whose
+  pre-existing formatting was not rewritten. Repository Oxlint also reports unrelated
+  existing errors; changed-file Oxlint and repository Stylelint pass. #127 can use
+  this foundation; #70 still owns schema contraction and backup. Re-run checks after
+  any additional edits. Browser AI generation was not exercised; the live model run
+  used the service/chat path with a disposable owner.
+
 ## Code Foundry integration — 2026-12-30
 
 - After rebuilding, both checkouts are mounted and writable; Vela's Codex host

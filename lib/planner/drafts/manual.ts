@@ -9,7 +9,7 @@ import type { ProposalOperation } from '../proposals/schema';
 
 export const manualDraftSchema = draftCommandSchema
   .extend({
-    action: z.enum(['add', 'move', 'resize', 'time', 'remove']),
+    action: z.enum(['add', 'addLeisure', 'move', 'resize', 'time', 'remove']),
     taskId: z.uuid().optional(),
     blockId: z.uuid().optional(),
     startsAt: z.string().max(30).optional(),
@@ -34,7 +34,17 @@ export async function editWorkingDraft(userId: string, raw: z.input<typeof manua
     };
     let operation: ProposalOperation;
     const explanation = 'Manual calendar edit';
-    if (input.action === 'add') {
+    if (input.action === 'addLeisure') {
+      operation = {
+        type: 'add',
+        block: {
+          kind: 'LEISURE',
+          startsAt: instant(input.startsAt),
+          endsAt: instant(input.endsAt),
+        },
+        explanation,
+      };
+    } else if (input.action === 'add') {
       const task = s.tasks.find((t) => t.id === input.taskId);
       if (!task) {
         throw new TRPCError({ code: 'BAD_REQUEST', message: 'Choose an owned task.' });

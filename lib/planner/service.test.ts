@@ -4,15 +4,42 @@ jest.mock('@/lib/prisma', () => ({ prisma: { $transaction: jest.fn() } }));
 import { prisma } from '@/lib/prisma';
 import { plannerService } from './service';
 
+it.each(['DONE', 'SKIPPED'] as const)(
+  'records a taskless leisure block as %s without changing task state',
+  async (outcome) => {
+    const update = jest.fn().mockResolvedValue({ id: 'leisure', status: outcome });
+    const occurrenceUpdate = jest.fn();
+    const taskUpdate = jest.fn();
+    (prisma.$transaction as jest.Mock).mockImplementation((operation) =>
+      operation({
+        dailyBlock: {
+          findFirst: jest.fn().mockResolvedValue({ id: 'leisure', taskOccurrenceId: null }),
+          update,
+        },
+        taskOccurrence: { update: occurrenceUpdate },
+        task: { updateMany: taskUpdate },
+      })
+    );
+
+    await expect(
+      plannerService.updateBlockOutcome('owner', {
+        date: '2026-10-11',
+        blockId: 'leisure',
+        outcome,
+        completeTask: true,
+      })
+    ).resolves.toEqual({ id: 'leisure', status: outcome });
+    expect(occurrenceUpdate).not.toHaveBeenCalled();
+    expect(taskUpdate).not.toHaveBeenCalled();
+  }
+);
+
 const transaction = {
   dailyPlan: {
     findFirst: jest.fn(),
     update: jest.fn(),
   },
   dailyBlock: {
-    deleteMany: jest.fn(),
-  },
-  dailyPlanCategorySlot: {
     deleteMany: jest.fn(),
   },
 };
@@ -26,7 +53,7 @@ describe('plannerService.clearDayPlan', () => {
     );
   });
 
-  it('removes planned blocks while preserving the current plan and its category slots', async () => {
+  it('removes planned blocks while preserving the current plan', async () => {
     await expect(plannerService.clearDayPlan('user-id', '2026-10-11')).resolves.toEqual({
       cleared: true,
     });
@@ -35,7 +62,6 @@ describe('plannerService.clearDayPlan', () => {
       where: { planId: 'plan-id' },
     });
     expect(transaction.dailyPlan.update).not.toHaveBeenCalled();
-    expect(transaction.dailyPlanCategorySlot.deleteMany).not.toHaveBeenCalled();
   });
 });
 

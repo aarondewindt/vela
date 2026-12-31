@@ -26,7 +26,6 @@ export async function loadSnapshot(tx: Prisma.TransactionClient, userId: string,
     tx.dailyPlan.findMany({
       where: { userId, planDate: day },
       orderBy: { version: 'asc' },
-      include: { categorySlots: { orderBy: { id: 'asc' } } },
     }),
     tx.task.findMany({
       where: { userId },

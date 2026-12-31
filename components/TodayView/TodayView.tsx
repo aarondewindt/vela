@@ -19,6 +19,7 @@ import {
   Splitter,
   Stack,
   Text,
+  TextInput,
   Title,
   Tooltip,
 } from '@mantine/core';
@@ -44,16 +45,10 @@ import {
   useUpdateDayAvailabilityMutation,
 } from '@/lib/planner/query';
 import { usePlannerStore } from '@/lib/planner/store';
-import {
-  planningCategories,
-  planningCategoryLabels,
-  type PlanningCategoryValue,
-  type TaskRow,
-} from '@/lib/planner/tasks';
+import { planningCategories, planningCategoryLabels, type TaskRow } from '@/lib/planner/tasks';
 import { useAppShellStore } from '@/store/app_shell_store';
 import { Property, PropertyPanel, ReadOnlyValue } from '../DataView/PropertyPanel';
 import { TaskView } from '../TasksView/TaskView';
-import { CATEGORY_DRAG_TYPE, CategoryPickerPane } from './CategoryPickerPane';
 import { TASK_DRAG_TYPE, TaskPickerPane } from './TaskPickerPane';
 import classes from './TodayView.module.css';
 
@@ -66,9 +61,7 @@ const categoryColors: Record<string, string> = {
   REST: 'cyan',
 };
 
-const DEFAULT_CATEGORY_SLOT_MINUTES = 60;
-
-type PlannerLayer = 'tasks' | 'categories' | 'availability';
+type PlannerLayer = 'tasks' | 'availability';
 type ScheduleView = 'schedule' | 'agenda';
 
 function getMinuteInDay(value: Date, timezone: string, date: string) {
@@ -169,16 +162,8 @@ export function TodayView() {
   const dayQuery = useDayDataQuery(selectedDate);
   const tasksQuery = useTasksQuery();
   const themesQuery = useThemesQuery();
-  const workspace = useWorkingDraft(selectedDate, dayQuery.data?.timezone ?? 'Europe/Amsterdam');
-  const {
-    draft,
-    createBlock,
-    createCategoryBlock,
-    removeCategorySlot,
-    updateBlockTime,
-    updateCategorySlotTime,
-    removeBlock,
-  } = workspace;
+  const workspace = useWorkingDraft(selectedDate);
+  const { draft, createBlock, updateBlockTime, removeBlock } = workspace;
   const acceptDraft = workspace.accept;
   const applyStandardAvailability = useApplyStandardAvailabilityMutation();
   const updateDayAvailability = useUpdateDayAvailabilityMutation();
@@ -192,19 +177,15 @@ export function TodayView() {
   const [colorBy, setColorBy] = useState<'theme' | 'category'>('theme');
   const [draggedTask, setDraggedTask] = useState<TaskRow | null>(null);
   const [draggedBlockId, setDraggedBlockId] = useState<string | null>(null);
-  const [draggedCategory, setDraggedCategory] = useState<PlanningCategoryValue | null>(null);
-  const [draggedSlotId, setDraggedSlotId] = useState<string | null>(null);
   const [availabilityOpen, setAvailabilityOpen] = useState(false);
   const [addTaskOpen, setAddTaskOpen] = useState(false);
-  const [addCategoryBlockOpen, setAddCategoryBlockOpen] = useState(false);
-  const [categoryBlockCategory, setCategoryBlockCategory] = useState<string>('LEISURE');
-  const [categoryBlockStart, setCategoryBlockStart] = useState('09:00');
-  const [categoryBlockEnd, setCategoryBlockEnd] = useState('10:00');
+  const [addLeisureOpen, setAddLeisureOpen] = useState(false);
+  const [leisureStart, setLeisureStart] = useState('09:00');
+  const [leisureEnd, setLeisureEnd] = useState('09:30');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [startAt, setStartAt] = useState('09:00');
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const [inspectedTaskId, setInspectedTaskId] = useState<string | null>(null);
-  const [selectedCategorySlotId, setSelectedCategorySlotId] = useState<string | null>(null);
   const [selectedAvailabilityWindow, setSelectedAvailabilityWindow] = useState<{
     startMinute: number;
     endMinute: number;
@@ -224,9 +205,6 @@ export function TodayView() {
       !['DONE', 'ARCHIVED', 'PAUSED'].includes(task.status) && !scheduledTaskIds.has(task.id)
   );
   const selectedBlock = blocks.find((block) => block.id === selectedBlockId) ?? null;
-  const categorySlots = plan?.categorySlots ?? [];
-  const selectedCategorySlot =
-    categorySlots.find((slot) => slot.id === selectedCategorySlotId) ?? null;
   const selectedTask = selectedBlock?.taskOccurrence?.taskId
     ? tasks.find((task) => task.id === selectedBlock.taskOccurrence?.taskId)
     : undefined;
@@ -277,19 +255,6 @@ export function TodayView() {
               },
             ];
           });
-    const categorySlotEvents =
-      layer === 'availability'
-        ? []
-        : (dayData?.plan?.categorySlots ?? []).map((slot) => ({
-            id: `category-slot-${slot.id}`,
-            title: planningCategoryLabels[slot.category],
-            start: localDateTime(slot.startsAt, timezone),
-            end: localDateTime(slot.endsAt, timezone),
-            color: categoryColors[slot.category],
-            variant: 'light' as const,
-            display: 'background' as const,
-            payload: { kind: 'category-slot', slotId: slot.id, source: slot.source },
-          }));
     const blockEvents =
       layer !== 'tasks'
         ? []
@@ -342,7 +307,7 @@ export function TodayView() {
               display: event.isBusy ? ('background' as const) : ('default' as const),
               payload: { kind: 'calendar', isBusy: event.isBusy },
             }));
-    return [...availabilityEvents, ...categorySlotEvents, ...blockEvents, ...calendarEvents];
+    return [...availabilityEvents, ...blockEvents, ...calendarEvents];
   }, [
     focusedBlockId,
     draft,
@@ -350,7 +315,6 @@ export function TodayView() {
     colorBy,
     dayData?.availability,
     dayData?.events,
-    dayData?.plan?.categorySlots,
     dayData?.plan?.dailyBlocks,
     layer,
     selectedDate,
@@ -368,9 +332,6 @@ export function TodayView() {
     applyStandardAvailability.error ??
     updateDayAvailability.error ??
     createBlock.error ??
-    createCategoryBlock.error ??
-    removeCategorySlot.error ??
-    updateCategorySlotTime.error ??
     updateBlockTime.error ??
     removeBlock.error ??
     unskipBlock.error;
@@ -411,31 +372,6 @@ export function TodayView() {
     return endMinute <= 1440;
   };
 
-  const canPlaceCategoryAt = (start: string) => {
-    const startMinute = getMinuteFromLocalDateTime(start, selectedDate);
-    const endMinute = startMinute + DEFAULT_CATEGORY_SLOT_MINUTES;
-    if (startMinute < 0 || endMinute > 1440) {
-      return false;
-    }
-    return true;
-  };
-
-  const addCategorySlotAt = (category: PlanningCategoryValue, start: string) => {
-    const startMinute = getMinuteFromLocalDateTime(start, selectedDate);
-    if (startMinute < 0) {
-      return;
-    }
-    const endMinute = startMinute + DEFAULT_CATEGORY_SLOT_MINUTES;
-    const clock = (minute: number) =>
-      `${String(Math.floor(minute / 60) % 24).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}:00`;
-    createCategoryBlock.mutate({
-      date: selectedDate,
-      category,
-      startsAt: `${selectedDate} ${clock(startMinute)}`,
-      endsAt: `${endMinute >= 1440 ? shiftDate(selectedDate, 1) : selectedDate} ${clock(endMinute)}`,
-    });
-  };
-
   const updateScheduleTime = (eventId: string | number, newStart: string, newEnd: string) => {
     const event = scheduleEvents.find((item) => item.id === eventId);
     if (!event) {
@@ -445,15 +381,6 @@ export function TodayView() {
       updateBlockTime.mutate({
         date: selectedDate,
         blockId: String(event.payload.blockId),
-        startsAt: newStart,
-        endsAt: newEnd,
-      });
-      return;
-    }
-    if (layer === 'categories' && event.payload?.kind === 'category-slot') {
-      updateCategorySlotTime.mutate({
-        date: selectedDate,
-        slotId: String(event.payload.slotId),
         startsAt: newStart,
         endsAt: newEnd,
       });
@@ -747,7 +674,6 @@ export function TodayView() {
             onChange={(value) => setLayer(value as PlannerLayer)}
             data={[
               { label: 'Tasks', value: 'tasks' },
-              { label: 'Categories', value: 'categories' },
               { label: 'Availability', value: 'availability' },
             ]}
             size="xs"
@@ -806,9 +732,6 @@ export function TodayView() {
                 accepting={acceptDraft.isPending}
                 onAddTask={() => openAddTask()}
                 onGenerate={() => workspace.generate.mutate({ ...workspace.command(), mode: 'ai' })}
-                onAutoFill={() =>
-                  workspace.generate.mutate({ ...workspace.command(), mode: 'deterministic' })
-                }
                 onRebuild={() => setRebuildOpen(true)}
                 onAccept={() => acceptDraft.mutate(workspace.command())}
                 onUndo={() => workspace.undo.mutate(workspace.command())}
@@ -819,12 +742,10 @@ export function TodayView() {
                     : workspace.cancel.mutate(workspace.command())
                 }
               />
+              <Button size="xs" variant="default" onClick={() => setAddLeisureOpen(true)}>
+                Add leisure
+              </Button>
             </>
-          )}
-          {layer === 'categories' && (
-            <Button size="xs" variant="default" onClick={() => setAddCategoryBlockOpen(true)}>
-              Add category slot
-            </Button>
           )}
           {layer === 'availability' && (
             <>
@@ -895,20 +816,6 @@ export function TodayView() {
                     removeBlock.mutate({ date: selectedDate, blockId: draggedBlockId });
                   }
                   setDraggedBlockId(null);
-                }}
-              />
-            )}
-            {scheduleView === 'schedule' && layer === 'categories' && (
-              <CategoryPickerPane
-                colors={categoryColors}
-                removeActive={Boolean(draggedSlotId)}
-                onCategoryDragStart={setDraggedCategory}
-                onCategoryDragEnd={() => setDraggedCategory(null)}
-                onRemoveDrop={() => {
-                  if (draggedSlotId) {
-                    removeCategorySlot.mutate({ date: selectedDate, slotId: draggedSlotId });
-                  }
-                  setDraggedSlotId(null);
                 }}
               />
             )}
@@ -1013,14 +920,12 @@ export function TodayView() {
                       (layer === 'tasks' &&
                         event.payload?.kind === 'block' &&
                         event.payload?.status === 'PLANNED') ||
-                      (layer === 'categories' && event.payload?.kind === 'category-slot') ||
                       (layer === 'availability' && event.payload?.kind === 'availability')
                     }
                     canResizeEvent={(event) =>
                       (layer === 'tasks' &&
                         event.payload?.kind === 'block' &&
                         event.payload?.status === 'PLANNED') ||
-                      (layer === 'categories' && event.payload?.kind === 'category-slot') ||
                       (layer === 'availability' && event.payload?.kind === 'availability')
                     }
                     onTimeSlotClick={({ slotStart }) => {
@@ -1032,11 +937,6 @@ export function TodayView() {
                     onEventClick={(event) => {
                       if (event.payload?.kind === 'proposal') {
                         focus(event.payload.blockId, event.payload.taskId);
-                      } else if (
-                        layer === 'categories' &&
-                        event.payload?.kind === 'category-slot'
-                      ) {
-                        setSelectedCategorySlotId(String(event.payload.slotId));
                       } else if (
                         layer === 'availability' &&
                         event.payload?.kind === 'availability'
@@ -1057,33 +957,17 @@ export function TodayView() {
                         ['PLANNED', 'SKIPPED'].includes(String(event.payload.status))
                       ) {
                         setDraggedBlockId(String(event.payload.blockId));
-                      } else if (
-                        layer === 'categories' &&
-                        event.payload?.kind === 'category-slot'
-                      ) {
-                        setDraggedSlotId(String(event.payload.slotId));
                       }
                     }}
                     onEventDragEnd={() => {
                       setDraggedBlockId(null);
-                      setDraggedSlotId(null);
                     }}
                     canDropExternalEvent={({ dataTransfer, start }) =>
-                      dataTransfer.types.includes(CATEGORY_DRAG_TYPE)
-                        ? layer === 'categories' && (!draggedCategory || canPlaceCategoryAt(start))
-                        : dataTransfer.types.includes(TASK_DRAG_TYPE) &&
-                          layer === 'tasks' &&
-                          (!draggedTask || canPlaceTaskAt(draggedTask, start))
+                      dataTransfer.types.includes(TASK_DRAG_TYPE) &&
+                      layer === 'tasks' &&
+                      (!draggedTask || canPlaceTaskAt(draggedTask, start))
                     }
                     onExternalEventDrop={(dataTransfer, dropDateTime) => {
-                      const category = dataTransfer.getData(CATEGORY_DRAG_TYPE);
-                      if (category) {
-                        setDraggedCategory(null);
-                        if ((planningCategories as readonly string[]).includes(category)) {
-                          addCategorySlotAt(category as PlanningCategoryValue, dropDateTime);
-                        }
-                        return;
-                      }
                       const taskId = dataTransfer.getData(TASK_DRAG_TYPE);
                       setDraggedTask(null);
                       if (!taskId) {
@@ -1106,11 +990,8 @@ export function TodayView() {
                     preventEventOverlap={(stillEvent, movingEvent) => {
                       if (
                         layer === 'tasks' ||
-                        layer === 'categories' ||
                         stillEvent.payload?.kind === 'proposal' ||
-                        movingEvent.payload?.kind === 'proposal' ||
-                        stillEvent.payload?.kind === 'category-slot' ||
-                        movingEvent.payload?.kind === 'category-slot'
+                        movingEvent.payload?.kind === 'proposal'
                       ) {
                         return false;
                       }
@@ -1131,11 +1012,6 @@ export function TodayView() {
                     onEventClick={(event) => {
                       if (event.payload?.kind === 'proposal') {
                         focus(event.payload.blockId, event.payload.taskId);
-                      } else if (
-                        layer === 'categories' &&
-                        event.payload?.kind === 'category-slot'
-                      ) {
-                        setSelectedCategorySlotId(String(event.payload.slotId));
                       } else if (
                         layer === 'availability' &&
                         event.payload?.kind === 'availability'
@@ -1270,64 +1146,43 @@ export function TodayView() {
       </Modal>
 
       <Modal
-        opened={addCategoryBlockOpen}
-        onClose={() => setAddCategoryBlockOpen(false)}
-        title="Add category block"
+        opened={addLeisureOpen}
+        onClose={() => setAddLeisureOpen(false)}
+        title="Add leisure"
         centered
         size="sm"
       >
         <Stack>
-          <Select
-            label="Category"
-            value={categoryBlockCategory}
-            data={planningCategories.map((category) => ({
-              value: category,
-              label: planningCategoryLabels[category],
-            }))}
-            onChange={(value) => value && setCategoryBlockCategory(value)}
-          />
-          <Select
+          <TextInput
             label="Start time"
-            data={Array.from({ length: 72 }, (_, index) => {
-              const total = 6 * 60 + index * 15;
-              const time = `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
-              return { value: time, label: time };
-            })}
-            value={categoryBlockStart}
-            onChange={(value) => value && setCategoryBlockStart(value)}
-            searchable
+            type="time"
+            value={leisureStart}
+            onChange={(event) => setLeisureStart(event.currentTarget.value)}
           />
-          <Select
+          <TextInput
             label="End time"
-            data={Array.from({ length: 72 }, (_, index) => {
-              const total = 6 * 60 + (index + 1) * 15;
-              const time = `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
-              return { value: time, label: time };
-            })}
-            value={categoryBlockEnd}
-            onChange={(value) => value && setCategoryBlockEnd(value)}
-            searchable
+            type="time"
+            value={leisureEnd}
+            onChange={(event) => setLeisureEnd(event.currentTarget.value)}
           />
           <Group justify="flex-end">
-            <Button variant="default" onClick={() => setAddCategoryBlockOpen(false)}>
+            <Button variant="default" onClick={() => setAddLeisureOpen(false)}>
               Cancel
             </Button>
             <Button
-              loading={createCategoryBlock.isPending}
-              disabled={categoryBlockEnd <= categoryBlockStart}
+              loading={workspace.createLeisure.isPending}
+              disabled={!leisureStart || !leisureEnd || leisureEnd <= leisureStart}
               onClick={() =>
-                createCategoryBlock.mutate(
+                workspace.createLeisure.mutate(
                   {
-                    date: selectedDate,
-                    category: categoryBlockCategory as (typeof planningCategories)[number],
-                    startsAt: `${selectedDate} ${categoryBlockStart}:00`,
-                    endsAt: `${selectedDate} ${categoryBlockEnd}:00`,
+                    startsAt: `${selectedDate} ${leisureStart}:00`,
+                    endsAt: `${selectedDate} ${leisureEnd}:00`,
                   },
-                  { onSuccess: () => setAddCategoryBlockOpen(false) }
+                  { onSuccess: () => setAddLeisureOpen(false) }
                 )
               }
             >
-              Add block
+              Add to plan
             </Button>
           </Group>
         </Stack>
@@ -1359,44 +1214,6 @@ export function TodayView() {
                 onClick={removeSelectedAvailability}
               >
                 Remove window
-              </Button>
-            </Group>
-          </Stack>
-        )}
-      </Modal>
-
-      <Modal
-        opened={Boolean(selectedCategorySlot)}
-        onClose={() => setSelectedCategorySlotId(null)}
-        title={
-          selectedCategorySlot
-            ? planningCategoryLabels[selectedCategorySlot.category]
-            : 'Category slot'
-        }
-        centered
-        size="sm"
-      >
-        {selectedCategorySlot && (
-          <Stack>
-            <Text size="sm" c="dimmed">
-              {formatTime(selectedCategorySlot.startsAt, timezone)}–
-              {formatTime(selectedCategorySlot.endsAt, timezone)}
-            </Text>
-            <Group justify="flex-end">
-              <Button variant="default" onClick={() => setSelectedCategorySlotId(null)}>
-                Close
-              </Button>
-              <Button
-                color="red"
-                loading={removeCategorySlot.isPending}
-                onClick={() =>
-                  removeCategorySlot.mutate(
-                    { date: selectedDate, slotId: selectedCategorySlot.id },
-                    { onSuccess: () => setSelectedCategorySlotId(null) }
-                  )
-                }
-              >
-                Remove slot
               </Button>
             </Group>
           </Stack>

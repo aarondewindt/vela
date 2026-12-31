@@ -53,7 +53,7 @@ it('summarizes actual evening placements instead of AI claims about morning or m
   expect(report.reviewBy).toBe(at('21:56').toISOString());
 });
 
-it('uses the earliest proposed reservation as the review deadline and retains deadline risks', () => {
+it('uses the earliest proposed leisure block as the review deadline and retains deadline risks', () => {
   const s = fixture([30]);
   s.tasks[0].dueDate = at('00:00');
   const candidates = planningCandidates(s).candidates;
@@ -62,12 +62,14 @@ it('uses the earliest proposed reservation as the review deadline and retains de
     new Set([candidates[0].key]),
     {
       schemaVersion: 1,
-      operations: [],
-      reservations: [
+      operations: [
         {
-          category: 'LEISURE',
-          startsAt: at('10:00').toISOString(),
-          endsAt: at('10:30').toISOString(),
+          type: 'add',
+          block: {
+            kind: 'LEISURE',
+            startsAt: at('10:00').toISOString(),
+            endsAt: at('10:30').toISOString(),
+          },
           explanation: 'Leisure',
         },
       ],

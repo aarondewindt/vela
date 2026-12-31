@@ -61,7 +61,7 @@ it('offers only whole remaining replacements that validate against all other blo
     false
   );
 });
-it('rejects blocked/early/leisure/session-incompatible alternatives and shows displaced deadline risk', () => {
+it('allows a leisure replacement and shows displaced deadline risk', () => {
   const s = progressFixture();
   s.tasks[1].dueDate = at('12:00');
   s.tasks.push({
@@ -79,7 +79,7 @@ it('rejects blocked/early/leisure/session-incompatible alternatives and shows di
     category: 'LEISURE',
   });
   const result = reviewSchedule(s, undefined, at('09:30'));
-  expect(result.corrections.some((c) => c.replacement)).toBe(false);
+  expect(result.corrections.some((c) => c.replacement?.title === 'Leisure')).toBe(true);
   expect(result.corrections.find((c) => c.blockId === s.blocks[1].id)?.displaced).toMatchObject({
     minutes: 30,
     deadlineRisk: true,

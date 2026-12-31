@@ -57,10 +57,9 @@ export function placementReport(
   const minutes = outcomes.reduce((total, outcome) => total + outcome.scheduledMinutes, 0);
   const remaining = outcomes.reduce((total, outcome) => total + outcome.remainingMinutes, 0);
   const count = outcomes.filter((outcome) => outcome.scheduledMinutes > 0).length;
-  const starts = [
-    ...additions.map((block) => block.startsAt),
-    ...(document.reservations ?? []).map((slot) => slot.startsAt),
-  ].sort((a, b) => new Date(a).getTime() - new Date(b).getTime());
+  const starts = [...additions.map((block) => block.startsAt)].sort(
+    (a, b) => new Date(a).getTime() - new Date(b).getTime()
+  );
   return {
     summary: `Planned ${minutes} task minutes across ${count} ${count === 1 ? 'task' : 'tasks'}. ${remaining} task minutes remain unscheduled.`,
     reviewBy: starts[0],

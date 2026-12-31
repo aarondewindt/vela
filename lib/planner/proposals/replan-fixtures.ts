@@ -3,7 +3,7 @@ import type { Snapshot } from './snapshot';
 
 export function progressFixture() {
   const s = fixture([60, 30, 30]);
-  s.plan = { id: taskId(90), timezone: 'UTC', categorySlots: [] } as unknown as Snapshot['plan'];
+  s.plan = { id: taskId(90), timezone: 'UTC' } as unknown as Snapshot['plan'];
   s.occurrences = s.tasks.map((t, i) => ({
     id: taskId(i + 10),
     taskId: t.id,

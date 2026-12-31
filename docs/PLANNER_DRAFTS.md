@@ -53,23 +53,23 @@ merge can overwrite authoritative changes.
 
 Manual edits enforce ownership, references, selected-day bounds, positive whole-minute
 duration and protected/locked history. They intentionally permit temporary block,
-busy-event and category-slot overlaps, placement outside availability, category or
+and busy-event overlaps, placement outside availability, category or
 leisure mismatches, and task-estimate overrides. These states are complete revisions,
 so reload, undo/redo and input refresh do not erase them. Strict AI generation still
-uses availability, task effort, categories, leisure reservations, protected blocks and
+uses availability, task effort, category policies, protected blocks and
 the other scheduler rules; normal generation cannot remove manual origins or overrides.
 
 Acceptance revalidates the net schedule changes, not obsolete intermediate edits,
 against current inputs and time. It rejects overlapping occupied blocks, busy calendar
-events, overlapping category reservations, invalid day/duration bounds and protected
-history or lock violations. Conflict messages identify block/event/slot IDs, titles and
+events, invalid day/duration bounds and protected
+history or lock violations. Conflict messages identify block/event IDs, titles and
 local ranges where available. Non-busy calendar overlaps, availability, category/leisure
 guidance and task estimates are not acceptance failures. Rejection leaves the OPEN draft
 and every revision intact. Elapsed/started/completed/calendar history is preserved.
 Unaccepted past-day drafts remain saved and cannot be promoted.
 
 Acceptance atomically marks the previous plan non-current, creates the next ACTIVE
-version and copies intended blocks/reservations. Previous blocks/check-ins remain
+version and copies intended blocks. Previous blocks/check-ins remain
 on their original version; existing occurrence IDs, outcomes, content and completed
 instants are retained. Only new scheduled tasks materialize occurrences. Existing
 task status/progress is never inferred from scheduling. The receipt maps draft

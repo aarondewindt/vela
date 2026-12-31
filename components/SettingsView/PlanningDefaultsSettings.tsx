@@ -16,10 +16,7 @@ function PlanningDefaultsForm({ initial }: { initial: GeneratorOptions }) {
     generatorDraft.leisureMinutes < 0 ||
     generatorDraft.leisureMinutes > 240 ||
     generatorDraft.leisureMinutes % 15 !== 0 ||
-    generatorDraft.shortLeisureBlockMinutes < 15 ||
-    generatorDraft.shortLeisureBlockMinutes > 120 ||
-    generatorDraft.shortLeisureBlockMinutes % 15 !== 0 ||
-    generatorDraft.maxLeisureBlockMinutes < generatorDraft.shortLeisureBlockMinutes ||
+    generatorDraft.maxLeisureBlockMinutes < 15 ||
     generatorDraft.maxLeisureBlockMinutes > 240 ||
     generatorDraft.maxLeisureBlockMinutes % 15 !== 0;
   const updateGeneratorDraft = (field: keyof GeneratorOptions, value: number | string) => {
@@ -67,16 +64,6 @@ function PlanningDefaultsForm({ initial }: { initial: GeneratorOptions }) {
           allowDecimal={false}
           value={generatorDraft.leisureMinutes}
           onChange={(value) => updateGeneratorDraft('leisureMinutes', value)}
-        />
-        <NumberInput
-          label="Short leisure block"
-          suffix=" min"
-          min={15}
-          max={120}
-          step={15}
-          allowDecimal={false}
-          value={generatorDraft.shortLeisureBlockMinutes}
-          onChange={(value) => updateGeneratorDraft('shortLeisureBlockMinutes', value)}
         />
         <NumberInput
           label="Maximum leisure block"

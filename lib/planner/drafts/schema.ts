@@ -22,17 +22,6 @@ export const draftBlockSchema = z.object({
 export const draftStateSchema = z.object({
   generation: generationReportSchema.optional(),
   blocks: z.array(draftBlockSchema).max(1000),
-  slots: z
-    .array(
-      z.object({
-        id: z.uuid(),
-        category: z.enum(['WORK', 'LIFE', 'LEISURE', 'REST']),
-        startsAt: instant,
-        endsAt: instant,
-        source: z.enum(['MANUAL', 'PLANNER']),
-      })
-    )
-    .max(100),
   freeIntervals: documentSchema.shape.freeIntervals,
   taskLimits: documentSchema.shape.taskLimits,
 });
@@ -55,14 +44,4 @@ export const applyDraftSchema = draftCommandSchema
   .strict();
 export const cancelDraftSchema = draftCommandSchema
   .extend({ confirmed: z.boolean().default(false) })
-  .strict();
-
-export const slotDraftSchema = draftCommandSchema
-  .extend({
-    action: z.enum(['add', 'move', 'remove']),
-    slotId: z.uuid().optional(),
-    category: z.enum(['WORK', 'LIFE', 'LEISURE', 'REST']).optional(),
-    startsAt: instant.optional(),
-    endsAt: instant.optional(),
-  })
   .strict();

@@ -30,9 +30,14 @@ async function main() {
       key: 'planner.dayPlan',
       value: { provider: 'ollama', modelId: schedulerModel },
     });
-    await prisma.availabilityWindow.createMany({
-      data: [{ userId, weekday: 1, startMinute: 540, endMinute: 1020 }],
-      skipDuplicates: true,
+    await prisma.dateAvailabilityOverride.create({
+      data: {
+        userId,
+        date: new Date(`${date}T00:00:00Z`),
+        slots: {
+          create: [{ position: 0, startMinute: 540, endMinute: 1020 }],
+        },
+      },
     });
     if (!(await prisma.task.findFirst({ where: { userId, title: 'Synthetic thesis' } }))) {
       await prisma.task.create({
@@ -88,6 +93,10 @@ async function main() {
       draft && draft.state.blocks.some((b) => b.taskId),
       'live generation must persist draft blocks'
     );
+    const generatedLeisure = draft.state.blocks.find(
+      (b) => b.category === 'LEISURE' && !b.taskId && b.source === 'PLANNER'
+    );
+    assert(generatedLeisure, 'live generation must fill the leisure target with a taskless block');
     assert.equal(
       await prisma.dailyPlan.count({
         where: { userId, planDate: new Date(`${date}T00:00:00Z`), isCurrent: true },
@@ -104,11 +113,7 @@ async function main() {
       return (
         !draft!.state.blocks.some(
           (b) => b.id !== block.id && new Date(b.startsAt) < end && new Date(b.endsAt) > start
-        ) &&
-        !draft!.state.slots.some(
-          (s) => s.category !== 'WORK' && new Date(s.startsAt) < end && new Date(s.endsAt) > start
-        ) &&
-        block.startsAt !== start.toISOString()
+        ) && block.startsAt !== start.toISOString()
       );
     });
     assert(hour !== undefined, 'fixture has a free valid hour');
@@ -140,6 +145,8 @@ async function main() {
       'retrying a completed generation request must replay its receipt'
     );
     draft = (await draftService.read(userId, date)).draft;
+    assert(draft?.state.blocks.some((b) => b.category === 'LEISURE' && !b.taskId));
+    assert(!draft?.state.blocks.some((b) => b.id === generatedLeisure.id));
     assert.deepEqual(
       draft?.state.blocks.find((candidate) => candidate.id === manualBlock.id),
       manualBlock,

@@ -205,13 +205,6 @@ export function validateProposal(
   const cutoff = new Date(Math.max(dayStart.getTime(), Math.ceil(now.getTime() / 60_000) * 60_000));
   const windows = availability(s);
   const busy = s.events.filter((e) => e.isBusy);
-  const originalSlots = s.plan?.categorySlots ?? [];
-  const reservations = (document.reservations ?? []).map((slot) => ({
-    ...slot,
-    startsAt: new Date(slot.startsAt),
-    endsAt: new Date(slot.endsAt),
-  }));
-  const slots = [...originalSlots, ...reservations];
   const taskKey = (b: ProposalBlock) => {
     const task = s.tasks.find((t) => t.id === b.taskId);
     return task?.isRecurring
@@ -244,14 +237,24 @@ export function validateProposal(
     }
     return {
       id,
-      title: task?.title ?? (input.kind === 'MEAL' ? mealTitles[input.mealKind] : 'Short break'),
+      title:
+        task?.title ??
+        (input.kind === 'MEAL'
+          ? mealTitles[input.mealKind]
+          : input.kind === 'LEISURE'
+            ? 'Leisure'
+            : 'Short break'),
       mealKind: input.kind === 'MEAL' ? input.mealKind : null,
       startsAt: new Date(input.startsAt),
       endsAt: new Date(input.endsAt),
       durationMinutes: minutes(new Date(input.startsAt), new Date(input.endsAt)),
       taskId: task?.id ?? null,
       occurrenceId: input.kind === 'TASK' ? input.occurrenceId : null,
-      category: task ? (task.category ?? task.theme?.category ?? 'WORK') : 'REST',
+      category: task
+        ? (task.category ?? task.theme?.category ?? 'WORK')
+        : input.kind === 'LEISURE'
+          ? 'LEISURE'
+          : 'REST',
       status: 'PLANNED',
       source: 'PLANNER',
       isFixed: false,
@@ -429,35 +432,6 @@ export function validateProposal(
       );
     }
   }
-  for (const [index, slot] of reservations.entries()) {
-    if (slot.startsAt < cutoff) {
-      fail(
-        'This proposal’s start time has passed. Generate a fresh preview to keep all changes within future availability.'
-      );
-    }
-    if (
-      slot.startsAt < dayStart ||
-      slot.endsAt <= slot.startsAt ||
-      slot.endsAt > dayEnd ||
-      (strict &&
-        (!windows.some((w) => slot.startsAt >= w.startsAt && slot.endsAt <= w.endsAt) ||
-          originalSlots.some((other) => overlap(slot, other)) ||
-          reservations.slice(index + 1).some((other) => overlap(slot, other)) ||
-          busy.some((event) => overlap(slot, event)) ||
-          final.some(
-            (block) =>
-              isOccupied(block) &&
-              overlap(slot, block) &&
-              ((block.category !== slot.category && block.category !== 'REST') ||
-                block.startsAt < slot.startsAt ||
-                block.endsAt > slot.endsAt)
-          )))
-    ) {
-      fail(
-        'New leisure reservations must fit future availability without conflicting with reservations or occupied time.'
-      );
-    }
-  }
   for (const block of final.filter((b) => changed.has(b.id))) {
     if (block.status === 'SKIPPED') {
       continue;
@@ -498,40 +472,15 @@ export function validateProposal(
     ) {
       fail('A proposed block overlaps occupied time or a busy calendar event.');
     }
-    const intersectingSlots = slots.filter((slot) => overlap(block, slot));
-    if (
-      strict &&
-      block.category !== 'REST' &&
-      intersectingSlots.some(
-        (slot) =>
-          slot.category !== block.category ||
-          block.startsAt < slot.startsAt ||
-          block.endsAt > slot.endsAt
-      )
-    ) {
-      fail('Task placement conflicts with a category reservation.');
-    }
-    if (
-      strict &&
-      block.category === 'LEISURE' &&
-      !intersectingSlots.some(
-        (slot) =>
-          slot.category === 'LEISURE' &&
-          block.startsAt >= slot.startsAt &&
-          block.endsAt <= slot.endsAt
-      )
-    ) {
-      fail('Leisure tasks need a matching leisure reservation.');
-    }
     const task = s.tasks.find((t) => t.id === block.taskId);
     const effectiveSlot = windows.find(
       (window) => block.startsAt >= window.startsAt && block.endsAt <= window.endsAt
     );
     if (
       strict &&
-      task &&
+      (task || (block.category === 'LEISURE' && !block.mealKind)) &&
       effectiveSlot &&
-      !candidateAllowedInSlot(task.category ?? task.theme?.category ?? 'WORK', effectiveSlot.policy)
+      !candidateAllowedInSlot(block.category ?? 'WORK', effectiveSlot.policy)
     ) {
       fail('Task placement conflicts with the availability slot category policy.');
     }
@@ -740,20 +689,12 @@ export function validateProposal(
       'Existing protected blocks conflict with other occupied time. They are retained.'
     );
   }
-  if (
-    slots.some(
-      (slot) => !windows.some((w) => slot.startsAt >= w.startsAt && slot.endsAt <= w.endsAt)
-    )
-  ) {
-    warnings.push('An existing category reservation extends outside availability. It is retained.');
-  }
   return {
     taskLimits: document.taskLimits,
     freeIntervals: document.freeIntervals,
     sessionViolations: [...sessionMetrics(final, totals, allocations)]
       .filter(([, metric]) => metric.invalid)
       .map(([id]) => id),
-    reservations,
     taskChanges,
     changes,
     final,

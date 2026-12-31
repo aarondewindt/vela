@@ -200,7 +200,7 @@ async function main() {
     const stale = await generateDayPlan(userId, {
       requestId: randomUUID(),
       date: otherDate,
-      mode: 'deterministic',
+      mode: 'ai',
       guidance: '',
     });
     assert(stale.id);
@@ -259,7 +259,7 @@ async function main() {
     const concurrent = await generateDayPlan(userId, {
       requestId: randomUUID(),
       date: concurrentDate,
-      mode: 'deterministic',
+      mode: 'ai',
       guidance: '',
     });
     assert(concurrent.id);

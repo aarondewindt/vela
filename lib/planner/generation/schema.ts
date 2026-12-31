@@ -5,7 +5,7 @@ export const generateDaySchema = z
   .object({
     requestId: z.uuid(),
     date: z.iso.date(),
-    mode: z.enum(['ai', 'deterministic']).default('ai'),
+    mode: z.literal('ai').default('ai'),
     guidance: z.string().trim().max(2000).default(''),
     selection: modelSelectionSchema.nullable().optional(),
     reviseProposalId: z.uuid().optional(),

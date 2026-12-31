@@ -9,26 +9,25 @@ picker are reused. Earlier proposal-card expectations are superseded.
 
 1. Pick a date. The left candidate-task list keeps search, filters, task inspection
    and drag/drop. The middle initially shows one active Mantine DayView.
-2. Drag a task, move/resize/remove a block, use Generate/Auto-fill, or ask chat to
+2. Drag a task, add a leisure block, move/resize/remove a block, use Generate, or ask chat to
    change the schedule. The first action creates a persistent working draft and
    performs that action. With an active plan it copies intended state; otherwise
    it starts empty. No schedule edit silently changes active.
 3. While drafting, compare the read-only active DayView with the editable draft
    beside it. Changed placements are labeled. Manual drag/resize is deliberately
-   permissive: blocks and category reservations may overlap, leave availability,
-   mismatch categories/leisure reservations or exceed a task estimate. Both resize
+   permissive: blocks may overlap, leave availability, mismatch category policies or exceed a task estimate. Both resize
    edges use one identity-preserving retime operation. Hard conflicts are marked and
    explained, but remain persisted until the user fixes or undoes them.
 4. Use Undo/Redo for one manual action or one chat edit/batch at a time. The draft,
    cursor and redo branch survive reload, date changes and conversation deletion.
 5. Accept is the hard-consistency boundary. It rejects occupied-block, busy-calendar,
-   reservation-slot, day-boundary and protection/lock conflicts with actionable IDs
+   day-boundary and protection/lock conflicts with actionable IDs
    and local ranges while preserving the draft. It allows non-busy events and explicit
    availability/category/leisure/estimate overrides. A valid draft is atomically saved
    as the next active version, retaining old plans, blocks, occurrence identities and
    check-ins. Cancel leaves active intact; materially changed drafts require confirmation.
 
-Generate and Auto-fill share the existing scheduler. Normal regeneration replaces
+Generate uses AI selection followed by deterministic placement and validation. The leisure target counts leisure tasks and taskless leisure blocks; remaining target is filled in eligible availability and any shortfall is reported. Normal regeneration replaces
 eligible automatic future placements while preserving manual origins and user
 overrides. Rebuild requires an explicit request/confirmation and may reorganize
 eligible future manual placements. Started/completed, locked, fixed and calendar
@@ -47,8 +46,7 @@ selection remains; mobile redesign and synchronized calendar scrolling are defer
 
 The task layer toolbar keeps one primary Generate/Regenerate action plus Review.
 Accept, Cancel, Undo and Redo appear only while a working draft exists; unavailable
-history actions stay disabled. Deterministic Auto-fill, explicit future Rebuild and
-Planner settings remain discoverable in the single More menu instead of competing
+history actions stay disabled. Explicit future Rebuild and Planner settings remain discoverable in the single More menu instead of competing
 with draft lifecycle controls. Rebuild retains its confirmation because it may
 reorganize eligible future manual placements.
 
@@ -113,7 +111,7 @@ generation form. Generation details remain saved in draft state; bounded Planner
 debug stays collapsed. Failed updates retain saved drafts and show a canonical
 failure, even if subsequent model prose incorrectly claims success. No provider
 fallback or second scheduler is introduced. Invalid model output can still require
-retry or Auto-fill; actual model acceptance evidence and limits are recorded in
+a retry; actual model acceptance evidence and limits are recorded in
 [verification](PLANNER_DRAFT_VERIFICATION.md).
 
 ## Task and theme management (#38)

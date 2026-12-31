@@ -18,7 +18,7 @@ function snapshot() {
     hash: 'a'.repeat(64),
     user: { timezone: 'UTC' },
     plans: [],
-    plan: { id: 'plan', timezone: 'UTC', categorySlots: [] },
+    plan: { id: 'plan', timezone: 'UTC' },
     tasks: [
       {
         id: taskId,
@@ -182,25 +182,10 @@ describe('proposal boundary validation', () => {
       validateProposal(snapshot(), document(add('09:00', '09:30'), rest('09:15', '09:30')), now)
     ).toThrow(/overlaps/);
   });
-  it('requires category matching and leisure reservations', () => {
+  it('allows leisure tasks without reservations', () => {
     const s = snapshot();
-    s.plan!.categorySlots = [
-      { category: 'LIFE', startsAt: at('09:00'), endsAt: at('10:00') },
-    ] as NonNullable<Snapshot['plan']>['categorySlots'];
-    expect(() => validateProposal(s, document(add('09:00', '09:30')), now)).toThrow(/category/);
-    s.plan!.categorySlots = [];
     s.tasks[0].category = 'LEISURE';
-    expect(() => validateProposal(s, document(add('09:00', '09:30')), now)).toThrow(
-      /leisure reservation/
-    );
-  });
-  it('does not allow a reservation to bypass availability', () => {
-    const s = snapshot();
-    s.windows = [];
-    s.plan!.categorySlots = [
-      { category: 'WORK', startsAt: at('09:00'), endsAt: at('10:00') },
-    ] as NonNullable<Snapshot['plan']>['categorySlots'];
-    expect(() => validateProposal(s, document(add('09:00', '09:30')), now)).toThrow(/availability/);
+    expect(() => validateProposal(s, document(add('09:00', '09:30')), now)).not.toThrow();
   });
 });
 
@@ -399,7 +384,7 @@ describe('explicit free intervals', () => {
     endsAt: at('17:00').toISOString(),
     explanation: 'Keep afternoon free',
   };
-  it('validates an empty interval independently of leisure category reservations', () => {
+  it('validates an empty free interval', () => {
     const doc = documentSchema.parse({ schemaVersion: 1, operations: [], freeIntervals: [free] });
     expect(validateProposal(snapshot(), doc, now).freeIntervals).toEqual([free]);
   });

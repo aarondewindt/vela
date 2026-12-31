@@ -22,7 +22,6 @@ function renderToolbar(
     accepting: false,
     onAddTask: jest.fn(),
     onGenerate: jest.fn(),
-    onAutoFill: jest.fn(),
     onRebuild: jest.fn(),
     onAccept: jest.fn(),
     onUndo: jest.fn(),
@@ -52,14 +51,11 @@ it('shows the complete draft lifecycle and disables unavailable history actions'
   expect(screen.getByRole('button', { name: 'Redo' })).toBeDisabled();
 });
 
-it('keeps deterministic fill, explicit rebuild and settings discoverable in one menu', async () => {
+it('keeps explicit rebuild and settings discoverable in one menu', async () => {
   const user = userEvent.setup();
   const props = renderToolbar(true);
   await user.click(screen.getByRole('button', { name: 'More planning actions' }));
-  await user.click(screen.getByRole('menuitem', { name: 'Auto-fill without AI' }));
-  expect(props.onAutoFill).toHaveBeenCalledTimes(1);
-
-  await user.click(screen.getByRole('button', { name: 'More planning actions' }));
+  expect(screen.queryByRole('menuitem', { name: 'Auto-fill without AI' })).not.toBeInTheDocument();
   expect(screen.getByRole('menuitem', { name: 'Planning settings' })).toHaveAttribute(
     'href',
     '/settings/planner'

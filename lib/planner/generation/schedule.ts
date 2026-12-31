@@ -6,6 +6,7 @@ import { availability, existingBlocks, validateProposal } from '../proposals/val
 import { wallInstant } from '../proposals/time';
 import type { Candidate } from './candidates';
 import { earliestGeneratedStart, MIN_PARTIAL_TASK_MINUTES } from './policy';
+import { candidateAllowedInSlot } from './slot-intent';
 
 type Interval = { start: number; end: number };
 const MINUTE = 60000;
@@ -52,6 +53,7 @@ export function scheduleDay(
   const windows = availability(s)
     .map((w) => ({
       slotId: w.id,
+      policy: w.policy,
       start: Math.max(w.startsAt.getTime(), cutoff),
       end: w.endsAt.getTime(),
     }))
@@ -65,11 +67,9 @@ export function scheduleDay(
     start: b.startsAt.getTime(),
     end: b.endsAt.getTime(),
   }));
-  const existingSlots = s.plan?.categorySlots ?? [];
   const document: ProposalDocument = {
     schemaVersion: 1,
     operations: [],
-    reservations: [],
     ...(s.planningTaskLimits?.length ? { taskLimits: s.planningTaskLimits } : {}),
   };
   const meals = placeMeals(s, document, now);
@@ -86,46 +86,6 @@ export function scheduleDay(
         : []
     )
   );
-  const existingLeisure = existingSlots
-    .filter((slot) => slot.category === 'LEISURE')
-    .reduce((total, slot) => total + (slot.endsAt.getTime() - slot.startsAt.getTime()) / MINUTE, 0);
-  let leisureRemaining = Math.max(0, s.settings.leisureMinutes - existingLeisure);
-  let free = subtract(windows, [
-    ...obstacles,
-    ...existingSlots.map((slot) => ({
-      start: slot.startsAt.getTime(),
-      end: slot.endsAt.getTime(),
-    })),
-  ]);
-  // Spread flexible reservations across the remaining day. Manual reservations are untouched.
-  while (leisureRemaining > 0 && document.reservations!.length < 16) {
-    const size = Math.min(
-      leisureRemaining,
-      s.settings.maxLeisureBlockMinutes,
-      s.settings.shortLeisureBlockMinutes
-    );
-    const fits = free.filter((w) => (w.end - w.start) / MINUTE >= size);
-    if (!fits.length) {
-      break;
-    }
-    const window = fits[Math.floor(fits.length / 2)];
-    const start =
-      Math.floor((window.start + (window.end - window.start - size * MINUTE) / 2) / MINUTE) *
-      MINUTE;
-    document.reservations!.push({
-      category: 'LEISURE',
-      startsAt: iso(start),
-      endsAt: iso(start + size * MINUTE),
-      explanation: 'Flexible leisure time, preserving your configured daily target.',
-    });
-    free = subtract(free, [{ start, end: start + size * MINUTE }]);
-    leisureRemaining -= size;
-  }
-  if (leisureRemaining > 0) {
-    warnings.push(
-      `Leisure target shortfall: ${leisureRemaining} minutes could not fit around existing commitments and reservations.`
-    );
-  }
   const scheduled = new Map<string, number>();
   const format = new Intl.DateTimeFormat('en-GB', {
     timeZone: s.timezone,
@@ -149,7 +109,88 @@ export function scheduleDay(
       return false;
     } // Pure constraint rejection; try a different placement.
   };
-  for (const { candidate, plannedMinutes, slotId, slotTargetMinutes } of ordered) {
+  const fillLeisureTarget = () => {
+    const existingLeisure = occupied
+      .filter((block) => block.category === 'LEISURE' && !block.mealKind && !block.calendarEventId)
+      .reduce((total, block) => total + block.durationMinutes, 0);
+    const taskLeisure = document.operations.reduce((total, op) => {
+      if (op.type !== 'add' || op.block.kind !== 'TASK') {
+        return total;
+      }
+      const taskId = op.block.taskId;
+      const task = s.tasks.find((item) => item.id === taskId);
+      if ((task?.category ?? task?.theme?.category ?? 'WORK') !== 'LEISURE') {
+        return total;
+      }
+      return (
+        total +
+        (new Date(op.block.endsAt).getTime() - new Date(op.block.startsAt).getTime()) / MINUTE
+      );
+    }, 0);
+    let leisureRemaining = Math.max(0, s.settings.leisureMinutes - existingLeisure - taskLeisure);
+    for (const window of windows.filter((w) => candidateAllowedInSlot('LEISURE', w.policy))) {
+      const proposed = document.operations.flatMap((op) =>
+        op.type === 'add'
+          ? [
+              {
+                start: new Date(op.block.startsAt).getTime(),
+                end: new Date(op.block.endsAt).getTime(),
+              },
+            ]
+          : []
+      );
+      for (const gap of subtract([window], [...obstacles, ...proposed])) {
+        let start = gap.start;
+        while (leisureRemaining > 0 && start < gap.end && document.operations.length < 98) {
+          let duration = Math.min(
+            leisureRemaining,
+            s.settings.maxLeisureBlockMinutes,
+            (gap.end - start) / MINUTE
+          );
+          let placed = false;
+          while (duration > 0) {
+            const op: ProposalOperation = {
+              type: 'add',
+              explanation: 'Meet the daily leisure target.',
+              block: {
+                kind: 'LEISURE',
+                startsAt: iso(start),
+                endsAt: iso(start + duration * MINUTE),
+              },
+            };
+            if (accepts([op])) {
+              document.operations.push(op);
+              leisureRemaining -= duration;
+              start += duration * MINUTE;
+              placed = true;
+              break;
+            }
+            duration--;
+          }
+          if (!placed) {
+            start += MINUTE;
+            continue;
+          }
+          start += s.settings.shortBreakMinutes * MINUTE;
+        }
+      }
+    }
+    if (leisureRemaining > 0) {
+      warnings.push(
+        `Leisure target shortfall: ${leisureRemaining} minutes could not fit in eligible availability.`
+      );
+    }
+  };
+  let leisureFilled = false;
+  const leisureFirst = [...ordered].sort(
+    (a, b) =>
+      Number(b.candidate.category === 'LEISURE') - Number(a.candidate.category === 'LEISURE')
+  );
+  for (const { candidate, plannedMinutes, slotId, slotTargetMinutes } of leisureFirst) {
+    if (!leisureFilled && candidate.category !== 'LEISURE') {
+      fillLeisureTarget();
+      leisureFilled = true;
+    }
     const limit = s.planningTaskLimits?.find((item) => item.taskId === candidate.taskId);
     const proposed = document.operations.flatMap((op) =>
       op.type === 'add' && op.block.kind === 'TASK'
@@ -189,19 +230,8 @@ export function scheduleDay(
       ) * MINUTE;
     const isLeisure = candidate.category === 'LEISURE';
     while (remaining > 0 && document.operations.length < 98) {
-      const slots = [
-        ...existingSlots,
-        ...document.reservations!.map((r) => ({
-          ...r,
-          startsAt: new Date(r.startsAt),
-          endsAt: new Date(r.endsAt),
-        })),
-      ];
       const taskObstacles = [
         ...obstacles,
-        ...slots
-          .filter((slot) => slot.category !== candidate.category)
-          .map((slot) => ({ start: slot.startsAt.getTime(), end: slot.endsAt.getTime() })),
         ...document.operations.flatMap((op) =>
           op.type === 'add'
             ? [
@@ -213,31 +243,13 @@ export function scheduleDay(
             : []
         ),
       ];
-      let choices = subtract(
+      const choices = subtract(
         windows
           .filter((window) => !slotId || window.slotId === slotId)
           .map((w) => ({ ...w, start: Math.max(w.start, earliest) }))
           .filter((w) => w.end > w.start),
         taskObstacles
       );
-      // Matching slots are boundaries even when the category is allowed on both sides.
-      const boundaries = slots.flatMap((slot) => [slot.startsAt.getTime(), slot.endsAt.getTime()]);
-      choices = choices.flatMap((w) => {
-        const points = [w.start, ...boundaries.filter((p) => p > w.start && p < w.end), w.end].sort(
-          (a, b) => a - b
-        );
-        return points.slice(1).map((end, i) => ({ start: points[i], end }));
-      });
-      if (isLeisure) {
-        choices = choices.filter((w) =>
-          slots.some(
-            (slot) =>
-              slot.category === 'LEISURE' &&
-              w.start >= slot.startsAt.getTime() &&
-              w.end <= slot.endsAt.getTime()
-          )
-        );
-      }
       const allowance = isLeisure
         ? remaining
         : Math.min(remaining, (workBudget ?? 1440) - workUsed);
@@ -359,7 +371,10 @@ export function scheduleDay(
     }
     scheduled.set(candidate.key, alreadyScheduled + target - remaining);
   }
-  if (document.operations.length || document.reservations!.length) {
+  if (!leisureFilled) {
+    fillLeisureTarget();
+  }
+  if (document.operations.length) {
     validateProposal(s, document, now);
   }
   return {

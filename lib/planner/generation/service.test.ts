@@ -113,6 +113,13 @@ it("requests typed intent for all slots once and leaves timestamps and categorie
   expect(JSON.stringify(snapshot)).toBe(before);
 });
 
+it("rejects deterministic task selection before generating a plan", async () => {
+  await expect(generateDayPlan("owner", { ...input, mode: "deterministic" as never })).rejects.toThrow(
+    /ai/,
+  );
+  expect(generateStructured).not.toHaveBeenCalled();
+});
+
 it("enforces slot policy against the application-resolved task category", async () => {
   snapshot.effectiveAvailability.slots[0].policy = {
     mode: "ALLOW_ONLY",

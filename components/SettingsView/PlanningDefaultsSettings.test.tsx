@@ -30,3 +30,14 @@ it('loads saved defaults, keeps invalid minute steps from saving, and uses the e
   await user.click(screen.getByRole('button', { name: 'Save as default' }));
   expect(mutate).toHaveBeenCalledWith({ ...DEFAULT_GENERATOR_OPTIONS, workSessionMinutes: 120 });
 });
+
+it('allows a maximum leisure duration below the retired short-block preference', async () => {
+  const user = userEvent.setup();
+  render(<PlanningDefaultsSettings />);
+  expect(screen.queryByLabelText('Short leisure block')).not.toBeInTheDocument();
+  const maximum = screen.getByRole('textbox', { name: 'Maximum leisure block' });
+  await user.clear(maximum);
+  await user.type(maximum, '15');
+  await user.click(screen.getByRole('button', { name: 'Save as default' }));
+  expect(mutate).toHaveBeenCalledWith({ ...DEFAULT_GENERATOR_OPTIONS, maxLeisureBlockMinutes: 15 });
+});

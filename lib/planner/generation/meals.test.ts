@@ -61,7 +61,6 @@ function apply(s: Snapshot, document: ProposalDocument) {
   const result = validateProposal(s, document, at('00:00'));
   s.plan = {
     id: taskId(90),
-    categorySlots: document.reservations ?? [],
   } as unknown as Snapshot['plan'];
   s.blocks = result.final.map((b, i) => ({
     ...b,
@@ -103,7 +102,7 @@ it('reserves all meals before optional work/leisure and validates the complete o
   ).toBeLessThan(840 - 135 - 60);
   expect(JSON.stringify(s)).toBe(before);
 });
-it('does not require tasks, a model or category slots for meal placement', () => {
+it('does not require tasks or a model for meal placement', () => {
   const { s } = withMeals();
   expect(run(s).document.operations).toHaveLength(3);
   expect(s.tasks).toHaveLength(0);

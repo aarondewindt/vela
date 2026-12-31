@@ -206,7 +206,7 @@ it('keeps adjacent slots distinct and splits one task into independently budgete
   expect(result.scheduled.get(candidate.key)).toBe(90);
 });
 
-it('does not fill two- or nine-minute evening gaps around leisure reservations', () => {
+it('does not fill two- or nine-minute evening gaps', () => {
   const s = fixture([45, 30, 60, 30]);
   s.settings.leisureMinutes = 60;
   s.tasks[0].category = 'LEISURE';
@@ -239,7 +239,7 @@ it('does not fill two- or nine-minute evening gaps around leisure reservations',
 
 it('protects existing commitments, counts completed effort and does not mutate the snapshot', () => {
   const s = fixture([150]);
-  s.plan = { id: 'plan', categorySlots: [] } as unknown as Snapshot['plan'];
+  s.plan = { id: 'plan' } as unknown as Snapshot['plan'];
   s.occurrences = [
     { id: taskId(50), taskId: taskId(1), status: 'SCHEDULED', occurrenceDate: at('00:00') },
   ] as Snapshot['occurrences'];
@@ -329,84 +329,70 @@ it('treats a WORK to LIFE category change as the same continuous work session', 
   ]);
 });
 
-it('keeps manual reservations intact and places work only in compatible categories', () => {
-  const s = fixture([60]);
-  s.plan = {
-    id: 'plan',
-    categorySlots: [
-      {
-        id: 'slot',
-        category: 'LIFE',
-        startsAt: at('09:00'),
-        endsAt: at('10:00'),
-        source: 'MANUAL',
-      },
-    ],
-  } as unknown as Snapshot['plan'];
-  expect(placements(run(s))[0]).toEqual({ kind: 'TASK', start: '10:00', end: '11:00' });
-});
-
-it('rejects newly proposed leisure reservations that overlap protected work', () => {
-  const s = fixture([30]);
-  s.plan = { id: 'plan', categorySlots: [] } as unknown as Snapshot['plan'];
-  s.blocks = [
-    {
-      id: 'protected',
-      planId: 'plan',
-      title: 'Keep',
-      category: 'WORK',
-      startsAt: at('09:00'),
-      endsAt: at('10:00'),
-      durationMinutes: 60,
-      status: 'PLANNED',
-      source: 'MANUAL',
-      isFixed: true,
-      calendarEventId: null,
-      taskOccurrenceId: null,
-    },
-  ] as Snapshot['blocks'];
-  expect(() =>
-    validateProposal(
-      s,
-      {
-        schemaVersion: 1,
-        operations: [],
-        reservations: [
-          {
-            category: 'LEISURE',
-            startsAt: at('09:00').toISOString(),
-            endsAt: at('09:30').toISOString(),
-            explanation: 'Invalid',
-          },
-        ],
-      },
-      at('00:00')
-    )
-  ).toThrow(/reservations/);
-});
-
-it('reserves leisure without changing existing slots and schedules leisure inside it', () => {
+it('counts scheduled leisure tasks toward the target', () => {
   const s = fixture([60, 60]);
   s.settings.leisureMinutes = 60;
   s.tasks[1].category = 'LEISURE';
   const result = run(s);
-  expect(
-    result.document.reservations?.reduce(
-      (n, r) => n + (new Date(r.endsAt).getTime() - new Date(r.startsAt).getTime()) / 60000,
-      0
-    )
-  ).toBe(60);
   expect([...result.scheduled.values()]).toEqual([60, 60]);
-  expect(() => validateProposal(s, result.document, at('00:00'))).not.toThrow();
+  expect(placements(result).filter((p) => p.kind === 'LEISURE')).toEqual([]);
 });
 
-it('reports leisure shortfall on PTO and never uses reservations to bypass availability', () => {
+it('places selected leisure before work when both compete for limited availability', () => {
+  const s = fixture([60, 30]);
+  s.settings.leisureMinutes = 30;
+  s.tasks[1].category = 'LEISURE';
+  setSlots(s, [{ startMinute: 540, endMinute: 570 }]);
+  const result = run(s);
+  expect(placements(result)).toEqual([{ kind: 'TASK', start: '09:00', end: '09:30' }]);
+  expect(result.document.operations[0]).toMatchObject({ block: { taskId: taskId(2) } });
+});
+
+it('fills remaining leisure target with a taskless block', () => {
+  const s = fixture([]);
+  s.settings.leisureMinutes = 60;
+  expect(placements(run(s))).toEqual([{ kind: 'LEISURE', start: '09:00', end: '10:00' }]);
+});
+
+it('reserves eligible capacity for the leisure target before placing work', () => {
+  const s = fixture([60]);
+  s.settings.leisureMinutes = 30;
+  setSlots(s, [{ startMinute: 540, endMinute: 600 }]);
+  const result = run(s);
+  expect(placements(result)).toEqual([
+    { kind: 'LEISURE', start: '09:00', end: '09:30' },
+    { kind: 'TASK', start: '09:30', end: '10:00' },
+  ]);
+});
+
+it('reports a leisure shortfall when the slot excludes leisure', () => {
+  const s = fixture([]);
+  s.settings.leisureMinutes = 60;
+  s.effectiveAvailability.slots[0].policy = { mode: 'EXCLUDE', categories: ['LEISURE'] };
+  const result = run(s);
+  expect(placements(result)).toEqual([]);
+  expect(result.warnings.join()).toMatch(/shortfall: 60/);
+});
+
+it('uses fragmented eligible availability for generic leisure', () => {
+  const s = fixture([]);
+  s.settings.leisureMinutes = 60;
+  setSlots(s, [
+    { startMinute: 540, endMinute: 570 },
+    { startMinute: 600, endMinute: 630 },
+  ]);
+  expect(placements(run(s))).toEqual([
+    { kind: 'LEISURE', start: '09:00', end: '09:30' },
+    { kind: 'LEISURE', start: '10:00', end: '10:30' },
+  ]);
+});
+
+it('reports leisure shortfall when there is no availability', () => {
   const s = fixture([30]);
   s.settings.leisureMinutes = 60;
   setSlots(s, []);
   const result = run(s);
   expect(result.document.operations).toEqual([]);
-  expect(result.document.reservations).toEqual([]);
   expect(result.warnings.join()).toMatch(/shortfall: 60/);
 });
 

@@ -62,14 +62,6 @@ export function draftDayData(
         createdAt: stamp,
         updatedAt: stamp,
       })),
-      categorySlots: draft.state.slots.map((slot) => ({
-        ...slot,
-        planId,
-        startsAt: new Date(slot.startsAt),
-        endsAt: new Date(slot.endsAt),
-        createdAt: stamp,
-        updatedAt: stamp,
-      })),
     },
   };
 }

@@ -17,6 +17,38 @@ import { planningCandidates } from '../generation/candidates';
 import { existingBlocks, validateProposal } from '../proposals/validate';
 
 const now = at('08:00');
+it('retains taskless leisure identity when a manual draft is revalidated for acceptance', () => {
+  const s = fixture();
+  const base = initialState(s);
+  const next = applyDocument(
+    s,
+    base,
+    {
+      schemaVersion: 1,
+      operations: [
+        {
+          type: 'add',
+          block: {
+            kind: 'LEISURE',
+            startsAt: at('09:00').toISOString(),
+            endsAt: at('09:30').toISOString(),
+          },
+          explanation: 'Add leisure',
+        },
+      ],
+    },
+    'manual',
+    now
+  );
+  expect(next.blocks[0]).toMatchObject({
+    title: 'Leisure',
+    category: 'LEISURE',
+    taskId: null,
+    source: 'MANUAL',
+  });
+  expect(netDocument(base, next).operations[0]).toMatchObject({ block: { kind: 'LEISURE' } });
+  expect(() => validateDraft(s, base, next, now)).not.toThrow();
+});
 it('starts empty and applies one manual batch without creating occurrences', () => {
   const s = fixture();
   const base = initialState(s);
@@ -319,7 +351,7 @@ it('manual retime supports leading-edge resize while retaining identity and inte
   });
 });
 
-it('manual category reservations may overlap each other and availability, but acceptance rejects them', () => {
+it('ignores legacy reservation fields when validating a draft', () => {
   const s = fixture();
   const base = initialState(s);
   const state = {
@@ -342,9 +374,7 @@ it('manual category reservations may overlap each other and availability, but ac
     ],
   };
   expect(() => validateDraft(s, base, state, now, 'manual')).not.toThrow();
-  expect(() => validateDraft(s, base, state, now, 'acceptance')).toThrow(
-    /WORK reservation[\s\S]*overlaps LEISURE reservation/
-  );
+  expect(() => validateDraft(s, base, state, now, 'acceptance')).not.toThrow();
 });
 
 it('acceptance errors identify conflicting block/event IDs and local ranges', () => {

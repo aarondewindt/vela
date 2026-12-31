@@ -13,7 +13,6 @@ import { draftStateSchema, type DraftState } from './schema';
 export function initialState(s: Snapshot): DraftState {
   return draftStateSchema.parse({
     blocks: JSON.parse(JSON.stringify(existingBlocks(s))),
-    slots: JSON.parse(JSON.stringify(s.plan?.categorySlots ?? [])),
   });
 }
 // Ignore ordering and intent annotations when deciding whether cancellation needs confirmation.
@@ -21,9 +20,6 @@ export function scheduleHash(state: DraftState) {
   return fingerprint({
     blocks: state.blocks
       .map(({ id: _, manualOverride: __, source: ___, ...b }) => b)
-      .sort((a, b) => fingerprint(a).localeCompare(fingerprint(b))),
-    slots: state.slots
-      .map(({ id: _, source: __, ...slot }) => slot)
       .sort((a, b) => fingerprint(a).localeCompare(fingerprint(b))),
     freeIntervals: state.freeIntervals ?? [],
     taskLimits: state.taskLimits ?? [],
@@ -119,14 +115,6 @@ export function withDraft(s: Snapshot, state: DraftState): Snapshot {
         updatedAt: stamp,
         finalizedAt: null,
       }),
-      categorySlots: state.slots.map((slot) => ({
-        ...slot,
-        planId,
-        startsAt: new Date(slot.startsAt),
-        endsAt: new Date(slot.endsAt),
-        createdAt: stamp,
-        updatedAt: stamp,
-      })),
     },
     blocks: [
       ...s.blocks.filter((b) => b.planId !== s.plan?.id),
@@ -168,7 +156,9 @@ function addition(b: DraftState['blocks'][number]): Addition {
     ? { kind: 'TASK', taskId: b.taskId, occurrenceId: b.occurrenceId, ...times }
     : b.mealKind
       ? { kind: 'MEAL', mealKind: b.mealKind, ...times }
-      : { kind: 'REST', ...times };
+      : b.category === 'LEISURE'
+        ? { kind: 'LEISURE', ...times }
+        : { kind: 'REST', ...times };
 }
 
 /** Revalidate the complete net change, rather than replaying now-obsolete intermediate edits. */
@@ -207,16 +197,6 @@ export function netDocument(base: DraftState, state: DraftState): ProposalDocume
   return {
     schemaVersion: 1,
     operations,
-    reservations: state.slots
-      .filter((slot) => !base.slots.some((old) => fingerprint(old) === fingerprint(slot)))
-      .map((slot) => {
-        return {
-          category: slot.category,
-          startsAt: slot.startsAt,
-          endsAt: slot.endsAt,
-          explanation,
-        };
-      }),
     freeIntervals: state.freeIntervals,
     taskLimits: state.taskLimits,
   };
@@ -229,29 +209,7 @@ export function validateDraft(
   now = new Date(),
   policy: ValidationPolicy = 'acceptance'
 ) {
-  const slotsChanged = fingerprint(base.slots) !== fingerprint(state.slots);
-  const snapshot =
-    slotsChanged && s.plan
-      ? {
-          ...s,
-          plan: {
-            ...s.plan,
-            categorySlots: s.plan.categorySlots.filter((slot) =>
-              state.slots.some(
-                (next) =>
-                  next.id === slot.id &&
-                  next.startsAt === slot.startsAt.toISOString() &&
-                  next.endsAt === slot.endsAt.toISOString() &&
-                  next.category === slot.category
-              )
-            ),
-          },
-        }
-      : s;
-  const validated = validateProposal(snapshot, netDocument(base, state), now, {
-    validateAllFuture: slotsChanged,
-    policy,
-  });
+  const validated = validateProposal(s, netDocument(base, state), now, { policy });
   if (policy === 'acceptance') {
     const conflicts = draftAcceptanceConflicts(s, state, now);
     if (conflicts.length) {
@@ -331,28 +289,6 @@ export function draftAcceptanceConflicts(s: Snapshot, state: DraftState, _now = 
       }
     }
   }
-  for (let index = 0; index < state.slots.length; index += 1) {
-    const slot = state.slots[index];
-    const startsAt = new Date(slot.startsAt);
-    const endsAt = new Date(slot.endsAt);
-    if (startsAt < start || endsAt > end || endsAt <= startsAt) {
-      conflicts.push(
-        `${slot.category} reservation (${slot.id}) has an invalid interval ${localRange(startsAt, endsAt, s.timezone)}.`
-      );
-    }
-    for (const other of state.slots.slice(index + 1)) {
-      if (
-        overlaps(
-          { startsAt, endsAt },
-          { startsAt: new Date(other.startsAt), endsAt: new Date(other.endsAt) }
-        )
-      ) {
-        conflicts.push(
-          `${slot.category} reservation (${slot.id}, ${localRange(startsAt, endsAt, s.timezone)}) overlaps ${other.category} reservation (${other.id}, ${localRange(new Date(other.startsAt), new Date(other.endsAt), s.timezone)}).`
-        );
-      }
-    }
-  }
   return conflicts;
 }
 
@@ -393,14 +329,6 @@ export function applyDocument(
     JSON.parse(
       JSON.stringify({
         blocks,
-        slots: [
-          ...state.slots,
-          ...validated.reservations.map((slot) => ({
-            ...slot,
-            id: randomUUID(),
-            source: origin === 'manual' ? 'MANUAL' : 'PLANNER',
-          })),
-        ],
         freeIntervals: merged.freeIntervals,
         taskLimits: merged.taskLimits,
         generation: document.generation ?? state.generation,

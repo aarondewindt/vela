@@ -75,7 +75,6 @@ function correctedDocument(
     selectionExplanation: base ? selectionExplanation(base) : undefined,
     operations,
     ...(base?.freeIntervals ? { freeIntervals: base.freeIntervals } : {}),
-    ...(base?.reservations ? { reservations: base.reservations } : {}),
   };
 }
 
@@ -98,7 +97,6 @@ export function reviewSchedule(s: Snapshot, document?: ProposalDocument, now = n
   const windows = availability(s);
   const dayStart = wallInstant(s.date, 0, s.timezone);
   const dayEnd = wallInstant(s.date, 1440, s.timezone);
-  const slots = [...(s.plan?.categorySlots ?? []), ...(projection?.reservations ?? [])];
   for (const [i, block] of blocks.entries()) {
     for (const other of blocks.slice(i + 1)) {
       if (overlap(block, other)) {
@@ -131,29 +129,6 @@ export function reviewSchedule(s: Snapshot, document?: ProposalDocument, now = n
         [block],
         `${block.title} falls outside the selected day's effective availability.`
       );
-    }
-    if (
-      block.category !== 'REST' &&
-      slots.some(
-        (slot) =>
-          overlap(block, slot) &&
-          (slot.category !== block.category ||
-            block.startsAt < slot.startsAt ||
-            block.endsAt > slot.endsAt)
-      )
-    ) {
-      report('CATEGORY', [block], `${block.title} conflicts with a category reservation.`);
-    }
-    if (
-      block.category === 'LEISURE' &&
-      !slots.some(
-        (slot) =>
-          slot.category === 'LEISURE' &&
-          block.startsAt >= slot.startsAt &&
-          block.endsAt <= slot.endsAt
-      )
-    ) {
-      report('LEISURE', [block], `${block.title} needs a matching leisure reservation.`);
     }
     if (block.taskId && block.status !== 'DONE') {
       try {
@@ -258,7 +233,7 @@ export function reviewSchedule(s: Snapshot, document?: ProposalDocument, now = n
     ) => {
       // Rejections here are expected placement search results, not swallowed IO failures.
       try {
-        if (!candidateDocument.operations.length && !candidateDocument.reservations?.length) {
+        if (!candidateDocument.operations.length) {
           return;
         }
         validateProposal(s, candidateDocument, now);

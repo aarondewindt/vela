@@ -51,11 +51,6 @@ function previewOf(result: ReturnType<typeof validateProposal>) {
     warnings: result.warnings,
     taskChanges: result.taskChanges,
     remaining: result.remaining,
-    reservations: result.reservations.map((r) => ({
-      ...r,
-      startsAt: r.startsAt.toISOString(),
-      endsAt: r.endsAt.toISOString(),
-    })),
   };
 }
 
@@ -70,7 +65,7 @@ async function database<T>(
           // Legacy writers do not take an owner advisory lock. Table locks cover their
           // inserts as well as edits; keep this transaction short and model-free.
           await tx.$executeRaw`SET LOCAL lock_timeout = '5s'`;
-          await tx.$executeRaw`LOCK TABLE "user", "themes", "tasks", "task_dependencies", "task_occurrences", "availability_windows", "day_overrides", "date_availability_windows", "availability_templates", "availability_template_slots", "availability_template_revisions", "availability_template_revision_slots", "weekly_availability_assignments", "date_availability_overrides", "date_availability_slots", "planner_timezone_periods", "calendar_events", "planner_generation_settings", "daily_plans", "daily_blocks", "daily_plan_category_slots", "planning_proposals" IN SHARE ROW EXCLUSIVE MODE`;
+          await tx.$executeRaw`LOCK TABLE "user", "themes", "tasks", "task_dependencies", "task_occurrences", "availability_windows", "day_overrides", "date_availability_windows", "availability_templates", "availability_template_slots", "availability_template_revisions", "availability_template_revision_slots", "weekly_availability_assignments", "date_availability_overrides", "date_availability_slots", "planner_timezone_periods", "calendar_events", "planner_generation_settings", "daily_plans", "daily_blocks", "planning_proposals" IN SHARE ROW EXCLUSIVE MODE`;
         }
         return operation(tx);
       },
@@ -402,17 +397,6 @@ export const proposalService = {
           },
         }));
       const occurrenceIds = new Map<string, string>();
-      for (const reservation of result.reservations) {
-        await tx.dailyPlanCategorySlot.create({
-          data: {
-            planId: plan.id,
-            category: reservation.category,
-            source: 'PLANNER',
-            startsAt: reservation.startsAt,
-            endsAt: reservation.endsAt,
-          },
-        });
-      }
       const addedBlockIds: string[] = [];
       const changedBlockIds: string[] = [];
       const released = new Set<string>();
