@@ -1,0 +1,16 @@
+# agents.yml  (add this at the project root)
+
+agents:
+  vela-dev:                # ← the agent id – used in the GUI dropdown
+    name: "Vela Dev"       # optional friendly name shown in the UI
+    description: |
+      A development-ready agent for Vela.
+      Loads the most useful skills for working on the Next.js/Prisma codebase.
+    skills:
+      - code-review
+      - prisma-cli
+      - prisma-client-api
+      - prisma-upgrade-v7
+      - tdd
+      - diagnosing-bugs
+      - browser
