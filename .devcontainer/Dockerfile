@@ -15,6 +15,8 @@ RUN set -eux; \
     apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
+        gh \
+        git \
         gnupg; \
     install -d -m 0755 /usr/share/keyrings; \
     curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
@@ -41,6 +43,12 @@ RUN set -eux; \
         zlib1g \
         libfontconfig1; \
     rm -rf /var/lib/apt/lists/*
+
+# Match Code Foundry's pinned CLI and npm installation method.
+ARG OPENCODE_VERSION=2.4.5
+RUN npm install --global --no-audit --no-fund "@opencode/cli@${OPENCODE_VERSION}" \
+    && opencode --version \
+    && install -d -o node -g node -m 0700 /home/node/.vela-opencode
 
 # Official Linux Android binaries require x86-64. SDK contents live in a cached
 # image layer, never under a volume that could hide them on later rebuilds.

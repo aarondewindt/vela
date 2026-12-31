@@ -2,6 +2,32 @@
 
 This Git-tracked checkpoint records significant unfinished work between agents; it is not chat history. Keep credentials and private user content out of it.
 
+## Code Foundry integration — 2026-12-30
+
+- After rebuilding, both checkouts are mounted and writable; Vela's Codex host
+  mount is present with auth and sessions directories. OpenCode v2.4.5, Git,
+  gh, Node 24 and Yarn 4.17.0 are available. The authenticated server returned
+  200 for session/config APIs and unauthenticated requests returned 401. It was
+  stopped after testing; a process launched by the agent's transient command
+  session did not survive that session. Verify detached lifecycle from an
+  ordinary VS Code terminal. Docker's host-gateway address collided with the
+  inner Docker bridge; the launcher now uses the container's default gateway
+  for Ollama. Ollama version/tags and OpenCode model discovery passed using
+  that route. Verify Desktop/Web pairing and a supervised session.
+- Vela's Compose configuration now mounts the sibling checkout, exposes an
+  authenticated OpenCode server port on host loopback, and has a dedicated
+  state volume. The workspace, opt-in server script and setup guide are local
+  uncommitted changes. No autonomous processing is authorized.
+- The sibling checkout is not mounted in the current container. The published
+  Code Foundry default branch and issues #18/#19 were inspected read-only;
+  compare the actual checkout and its instructions after rebuilding.
+- Shell syntax, workspace JSON and Compose rendering passed. Model/GUI and
+  persistence verification remain. Follow the post-rebuild checks in
+  [CODE_FOUNDRY.md](CODE_FOUNDRY.md), especially authentication, process
+  lifecycle, configuration/skill discovery, data boundaries and port binding.
+- Do not modify databases or enable autonomous tickets. Existing unrelated
+  `docs/olama_test_snippets.md` was present before this work.
+
 **Status:** November 2 Planner redesign implemented locally across persistent drafts,
 dual DayViews and concise draft-editing chat. #119/#59/#37/#73/#120 stay open for
 broader acceptance. PR #96 is already merged; it is not the continuation branch.

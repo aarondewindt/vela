@@ -124,6 +124,24 @@ The remote Better Auth endpoint is shared by URL. Each agent starts its own loca
 
 ## Codex setup and handoff
 
+Vela's devcontainer mounts the Ubuntu host directory `~/.vela-codex` at
+`/home/node/.codex`. This persists local credentials, sessions and user settings
+across container replacement, separately from Code Foundry. The directory is
+sensitive: restrict it to the host user and do not commit or share it. The bind
+mount refuses to create a missing source. Before the first rebuild, migrate the
+old container's data rather than mounting an empty directory. If no data needs
+migrating, create the host directory with `install -d -m 700 ~/.vela-codex`.
+If migrating, stop Codex first and copy the old `/home/node/.codex` to a private
+location on the host, then place that copy at `~/.vela-codex`; never overwrite
+an existing directory without inspecting it. Verify sign-in and session history
+after rebuilding before deleting any backup. Tokens can expire and require a
+fresh login even when the directory persists. The bind mount preserves local
+files, not a guarantee of cloud availability or uninterrupted active sessions.
+
 Install the OpenAI Codex extension from the VS Code Extensions view and use **Sign in with ChatGPT** with an account that has Codex access. Trust this repository to load `.codex/config.toml`. Before launching the Codex host, make `MANTINE_MCP_DATA_URL` available in its environment if using the Mantine MCP server; unlike VS Code's `promptString`, Codex forwards an existing environment variable and does not prompt for it.
 
 For cross-agent continuation, update [agent-handoff.md](agent-handoff.md) when significant work is incomplete: record the objective, relevant files, completed work, decisions, open issues, next steps and validation. Clear the checkpoint when the task is complete. Avoid having two agents edit the same working tree concurrently; use separate Git worktrees and coordinate commits or cherry-picks instead.
+
+For supervised OpenCode access through the shared Code Foundry profile, see
+[Code Foundry integration](CODE_FOUNDRY.md). Autonomous issue processing is not
+enabled by that setup.

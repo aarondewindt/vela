@@ -1,5 +1,3 @@
-// For format details, see https://aka.ms/devcontainer.json. For config options, see the
-// README at: https://github.com/devcontainers/templates/tree/main/src/typescript-node
 {
 	"name": "Vela Dev Container",
 	"dockerComposeFile": "docker-compose.yml",
@@ -7,6 +5,9 @@
 	"workspaceFolder": "/workspaces/vela",
 	"shutdownAction": "stopCompose",
 	"remoteUser": "node",
+	"mounts": [
+		"source=${localEnv:HOME}/.config/gh,target=/home/node/.config/gh,type=bind,consistency=cached"
+	],
 	"initializeCommand": ["bash", ".devcontainer/scripts/prepare-adb-directory.sh"],
 	"postCreateCommand": "bash .devcontainer/scripts/android-cache-permissions.sh && yarn install",
 	"postStartCommand": "python3 .devcontainer/scripts/container-adb-relay.py --start && docker compose -f .devcontainer/docker-compose.inner.yml up -d --build",

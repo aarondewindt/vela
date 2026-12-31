@@ -9,8 +9,24 @@ services:
       # Workspace bind mount survives container replacement; created privately by the app.
       VELA_ATTACHMENT_STORAGE_DIR: /workspaces/vela/.local/attachments
       VELA_ANDROID_DEBUG_KEYSTORE: /run/vela-android/debug.keystore
+      OLLAMA_HOST: http://host.docker.internal:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ..:/workspaces/vela:cached
+      # Persistent Vela-specific Codex credentials and session history on the host.
+      # Create or migrate the source explicitly before rebuilding.
+      - type: bind
+        source: ${HOME}/.vela-codex
+        target: /home/node/.codex
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ../../code-foundry
+        target: /workspaces/code-foundry
+        bind:
+          create_host_path: false
+      - vela-opencode:/home/node/.vela-opencode
       - vela-android-gradle:/home/node/.gradle
       - vela-android-user:/home/node/.android
       # Reuse the existing host signing identity without exposing the rest of ~/.android.
@@ -34,7 +50,9 @@ services:
       - "3000:3000"
       - "3001:3001"
       - "127.0.0.1:5050:5050"
+      - "127.0.0.1:4097:4097"
 
 volumes:
   vela-android-gradle:
   vela-android-user:
+  vela-opencode:
