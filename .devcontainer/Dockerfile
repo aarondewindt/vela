@@ -35,6 +35,7 @@ RUN set -eux; \
         jq \
         iproute2 \
         nmap \
+        openssh-server \
         postgresql-client-18 \
         pgcli \
         python3-pip \
@@ -49,6 +50,14 @@ ARG OPENCODE_VERSION=2.4.5
 RUN npm install --global --no-audit --no-fund "@opencode/cli@${OPENCODE_VERSION}" \
     && opencode --version \
     && install -d -o node -g node -m 0700 /home/node/.vela-opencode
+
+# The desktop app starts its remote server through the container's login shell.
+ARG CODEX_VERSION=0.180.0
+RUN npm install --global --no-audit --no-fund "@openai/codex@${CODEX_VERSION}" \
+    && codex --version
+
+COPY sshd_config /etc/ssh/sshd_config.d/vela.conf
+COPY start-ssh.sh /usr/local/bin/vela-start-ssh
 
 # Official Linux Android binaries require x86-64. SDK contents live in a cached
 # image layer, never under a volume that could hide them on later rebuilds.

@@ -140,6 +140,46 @@ files, not a guarantee of cloud availability or uninterrupted active sessions.
 
 Install the OpenAI Codex extension from the VS Code Extensions view and use **Sign in with ChatGPT** with an account that has Codex access. Trust this repository to load `.codex/config.toml`. Before launching the Codex host, make `MANTINE_MCP_DATA_URL` available in its environment if using the Mantine MCP server; unlike VS Code's `promptString`, Codex forwards an existing environment variable and does not prompt for it.
 
+### Connect the desktop app to the devcontainer
+
+The devcontainer also runs an SSH server for the desktop app. Its port is bound
+only to Ubuntu's loopback interface, and it accepts public-key authentication
+for `node`. On the Ubuntu host, create a dedicated key before rebuilding:
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/vela-devcontainer -C vela-devcontainer
+install -d -m 700 ~/.vela-devcontainer-ssh
+install -m 600 ~/.ssh/vela-devcontainer.pub ~/.vela-devcontainer-ssh/authorized_keys
+```
+
+Skip key generation if that key already exists. The install command replaces
+the authorized keys file; append additional public keys instead if needed.
+Add this entry to the Ubuntu user's `~/.ssh/config`:
+
+```sshconfig
+Host vela-devcontainer
+    HostName 127.0.0.1
+    Port 2222
+    User node
+    IdentityFile ~/.ssh/vela-devcontainer
+    IdentitiesOnly yes
+```
+
+Rebuild and reopen the devcontainer in VS Code, then verify
+`ssh vela-devcontainer` and `command -v codex`. The first SSH connection asks
+you to trust the container host key; it persists in a Docker volume across
+rebuilds. In the desktop app, add `vela-devcontainer` under Settings →
+Connections → SSH and select `/workspaces/vela`. Sign in with `codex login`
+inside the container if necessary. Trust the project to enable its MCP config.
+Use the already-paired Android app to access the desktop connection.
+
+Closing VS Code no longer stops the Compose stack, but the container and its
+supporting services still need to be started by opening the devcontainer; they
+are not configured to start automatically after a host reboot. VS Code's
+post-start command starts the ADB relay and inner database services. SSH login
+shells do not automatically inherit VS Code's injected environment variables;
+configure required MCP environment variables for the SSH session separately.
+
 For cross-agent continuation, update [agent-handoff.md](agent-handoff.md) when significant work is incomplete: record the objective, relevant files, completed work, decisions, open issues, next steps and validation. Clear the checkpoint when the task is complete. Avoid having two agents edit the same working tree concurrently; use separate Git worktrees and coordinate commits or cherry-picks instead.
 
 For supervised OpenCode access through the shared Code Foundry profile, see

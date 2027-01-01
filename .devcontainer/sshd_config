@@ -1,0 +1,8 @@
+Port 22
+HostKey /var/lib/vela-ssh/ssh_host_ed25519_key
+AuthorizedKeysFile /etc/vela-ssh/authorized_keys
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+AllowUsers node
+X11Forwarding no

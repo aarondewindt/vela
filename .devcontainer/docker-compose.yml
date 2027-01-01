@@ -14,6 +14,13 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ..:/workspaces/vela:cached
+      - vela-ssh-host-keys:/var/lib/vela-ssh
+      - type: bind
+        source: ${HOME}/.vela-devcontainer-ssh
+        target: /etc/vela-ssh
+        read_only: true
+        bind:
+          create_host_path: false
       # Persistent Vela-specific Codex credentials and session history on the host.
       # Create or migrate the source explicitly before rebuilding.
       - type: bind
@@ -50,8 +57,9 @@ services:
         read_only: true
         bind:
           create_host_path: false
-    command: sleep infinity
+    command: bash /usr/local/bin/vela-start-ssh
     ports:
+      - "127.0.0.1:2222:22"
       - "3000:3000"
       - "3001:3001"
       - "127.0.0.1:5050:5050"
@@ -61,3 +69,4 @@ volumes:
   vela-android-gradle:
   vela-android-user:
   vela-opencode:
+  vela-ssh-host-keys:
