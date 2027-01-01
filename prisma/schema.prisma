@@ -1289,6 +1289,7 @@ model PlannerDraft {
   basePlanId  String?  @db.Uuid
   baseHash    String   @db.Char(64)
   baseState   Json     @db.JsonB
+  baseAvailabilitySnapshot Json? @db.JsonB
   version     Int      @default(1)
   cursor      Int      @default(0)
   nextRevision Int    @default(1)

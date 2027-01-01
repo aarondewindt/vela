@@ -2,6 +2,29 @@
 
 This Git-tracked checkpoint records significant unfinished work between agents; it is not chat history. Keep credentials and private user content out of it.
 
+## Planner #127 investigation — 2026-12-31
+
+- #126 and #69 are closed. #127 remains unfinished. New drafts persist a
+  canonical availability baseline; manual edits and history can proceed when
+  only availability changed, retaining the stale input rather than silently
+  rebasing it. Existing drafts without a baseline retain the prior conservative
+  behavior. Other changed inputs still block those edits.
+- The draft service now supports restoring its saved availability as a detached
+  override with draft-version and current-availability hash checks, or
+  regenerating automatic blocks against current availability while preserving
+  the old draft if inference fails. Today exposes these actions alongside the
+  existing input refresh and cancellation. Generation revisions and accepted
+  plans record availability snapshots.
+- #127 remains unfinished: reviewed conversation proposals, advisory mismatch
+  presentation, guidance-only recommendations, full stale-edit coverage for
+  other changed inputs and old drafts, and authenticated browser coverage need
+  work. Refresh also needs an explicit availability concurrency check. Follow
+  `PLANNER_AVAILABILITY_REDESIGN.md` for the remaining contract.
+- Focused draft and router tests pass against isolated PostgreSQL. The migration
+  has not been applied to the application's database. Next.js runtime diagnostics
+  were unavailable because no development server was running; the Today changes
+  have not been exercised in an authenticated browser.
+
 ## Planner #124 continuation — 2026-12-31
 
 - Application paths no longer read, create or validate category reservations.

@@ -1,15 +1,15 @@
-import "server-only";
-import { createHash } from "node:crypto";
-import { TRPCError } from "@trpc/server";
-import { z } from "zod";
-import { generateDaySchema } from "../generation/schema";
-import { generateDayPlan } from "../generation/service";
-import { existingBlocks } from "../proposals/validate";
-import type { ProposalDocument } from "../proposals/schema";
-import { draftCommandSchema } from "./schema";
-import { draftService } from "./service";
-import { wallInstant } from "../proposals/time";
-import type { GenerationDiagnostics } from "@/lib/ai/diagnostics";
+import 'server-only';
+import { createHash } from 'node:crypto';
+import { TRPCError } from '@trpc/server';
+import { z } from 'zod';
+import { generateDaySchema } from '../generation/schema';
+import { generateDayPlan } from '../generation/service';
+import { existingBlocks } from '../proposals/validate';
+import type { ProposalDocument } from '../proposals/schema';
+import { draftCommandSchema } from './schema';
+import { draftService } from './service';
+import { wallInstant } from '../proposals/time';
+import type { GenerationDiagnostics } from '@/lib/ai/diagnostics';
 
 export const generateDraftSchema = draftCommandSchema
   .extend({
@@ -19,25 +19,36 @@ export const generateDraftSchema = draftCommandSchema
     freeTimes: generateDaySchema.shape.freeTimes,
     taskLimits: generateDaySchema.shape.taskLimits,
     rebuild: z.boolean().default(false),
+    reconcileAvailability: z.boolean().default(false),
+    expectedAvailabilityHash: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
   })
   .strict();
 export async function generateWorkingDraft(
   userId: string,
   raw: z.input<typeof generateDraftSchema>,
-  onDiagnostics?: (details: GenerationDiagnostics) => void,
+  onDiagnostics?: (details: GenerationDiagnostics) => void
 ) {
   const input = generateDraftSchema.parse(raw);
+  if (input.reconcileAvailability && input.rebuild) {
+    throw new TRPCError({
+      code: 'BAD_REQUEST',
+      message: 'Reconciliation preserves manual and protected blocks.',
+    });
+  }
   // Retry the exact saved operation without another inference. The service still
   // checks request identity/payload when saving; generated request metadata is kept
   // in the saved revision request below.
   const saved = await draftService.byRequest(userId, input.requestId);
-  const originalHash = createHash("sha256").update(JSON.stringify(input)).digest("hex");
+  const originalHash = createHash('sha256').update(JSON.stringify(input)).digest('hex');
   if (saved) {
     const result = saved.result as { generationInputHash?: string };
     if (result.generationInputHash !== originalHash) {
       throw new TRPCError({
-        code: "CONFLICT",
-        message: "This request ID was already used for different generation inputs.",
+        code: 'CONFLICT',
+        message: 'This request ID was already used for different generation inputs.',
       });
     }
     return saved.result;
@@ -48,36 +59,47 @@ export async function generateWorkingDraft(
     draftId: input.draftId,
     expectedVersion: input.expectedVersion,
   };
-  const { snapshot: s, draft } = await draftService.snapshot(userId, input.date);
+  const { snapshot: s, draft } = await draftService.snapshot(
+    userId,
+    input.date,
+    input.reconcileAvailability,
+    input.reconcileAvailability
+  );
+  if (input.reconcileAvailability && input.expectedAvailabilityHash !== s.availabilityHash) {
+    throw new TRPCError({
+      code: 'CONFLICT',
+      message: 'Availability changed. Reload before regenerating.',
+    });
+  }
   if (
     (draft && (draft.id !== command.draftId || draft.version !== command.expectedVersion)) ||
     (!draft && (command.draftId !== null || command.expectedVersion !== 0))
   ) {
     throw new TRPCError({
-      code: "CONFLICT",
-      message: "The draft changed. Reload before generating.",
+      code: 'CONFLICT',
+      message: 'The draft changed. Reload before generating.',
     });
   }
   const cutoff = new Date(Math.max(Date.now(), wallInstant(input.date, 0, s.timezone).getTime()));
   const removable = existingBlocks(s).filter(
     (b) =>
-      b.status === "PLANNED" &&
+      b.status === 'PLANNED' &&
       b.startsAt >= cutoff &&
       !b.calendarEventId &&
       !b.isFixed &&
       !b.isLocked &&
       !b.mealKind &&
-      (input.rebuild || (b.source !== "MANUAL" && !b.manualOverride)),
+      (input.rebuild || (b.source !== 'MANUAL' && !b.manualOverride))
   );
   const ids = new Set(removable.map((b) => b.id));
   const pruned = { ...s, blocks: s.blocks.filter((b) => !ids.has(b.id)) };
-  const removals: ProposalDocument["operations"] = removable.map((b) => ({
-    type: "remove",
+  const removals: ProposalDocument['operations'] = removable.map((b) => ({
+    type: 'remove',
     blockId: b.id,
     explicit: true,
     explanation: input.rebuild
-      ? "Explicitly rebuild eligible future schedule."
-      : "Regenerate automatic future placements.",
+      ? 'Explicitly rebuild eligible future schedule.'
+      : 'Regenerate automatic future placements.',
   }));
   let receipt: unknown;
   const generated = await generateDayPlan(
@@ -103,10 +125,11 @@ export async function generateWorkingDraft(
           originalHash,
           { snapshot: s.availabilitySnapshot, hash: s.availabilityHash },
           s.hash,
+          input.reconcileAvailability
         );
         return { id: (receipt as { draftId: string }).draftId };
       },
-    },
+    }
   );
   if (s.effectiveAvailability.slots.length === 0) {
     return {
@@ -124,6 +147,7 @@ export async function generateWorkingDraft(
       originalHash,
       { snapshot: s.availabilitySnapshot, hash: s.availabilityHash },
       s.hash,
+      input.reconcileAvailability
     );
   }
   return (

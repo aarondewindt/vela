@@ -12,6 +12,7 @@ jest.mock('./service', () => ({
     accept: jest.fn(),
     history: jest.fn(),
     snapshot: jest.fn(),
+    keepAvailability: jest.fn(),
   },
 }));
 jest.mock('./generation', () => ({
@@ -36,8 +37,12 @@ beforeEach(() => jest.clearAllMocks());
 it('constructs a router with valid procedure names and authenticates before reads/writes', async () => {
   await expect(caller(null).read({ date })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
   await expect(caller(null).accept(input)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+  await expect(
+    caller(null).keepAvailability({ ...input, expectedAvailabilityHash: '0'.repeat(64) })
+  ).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
   expect(draftService.read).not.toHaveBeenCalled();
   expect(draftService.accept).not.toHaveBeenCalled();
+  expect(draftService.keepAvailability).not.toHaveBeenCalled();
 });
 it('binds manual edits to the authenticated owner and validates expected versions', async () => {
   const edit = { ...input, action: 'remove' as const, blockId: input.requestId };

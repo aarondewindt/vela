@@ -831,13 +831,44 @@ export function TodayView() {
               <Alert key={message} color="yellow" title="Draft needs attention" m="xs">
                 {message}
                 {message.includes('active schedule or relevant planning inputs changed') && (
-                  <Button
-                    size="xs"
-                    variant="subtle"
-                    onClick={() => workspace.refresh.mutate(workspace.command())}
-                  >
-                    Refresh inputs
-                  </Button>
+                  <Group gap="xs">
+                    <Button
+                      size="xs"
+                      variant="subtle"
+                      disabled={workspace.busy}
+                      onClick={() => workspace.refresh.mutate(workspace.command())}
+                    >
+                      Refresh inputs, keep schedule
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="subtle"
+                      disabled={workspace.busy}
+                      onClick={() =>
+                        workspace.keepAvailability.mutate({
+                          ...workspace.command(),
+                          expectedAvailabilityHash: draft.availabilityHash,
+                        })
+                      }
+                    >
+                      Keep draft availability
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="subtle"
+                      disabled={workspace.busy}
+                      onClick={() =>
+                        workspace.generate.mutate({
+                          ...workspace.command(),
+                          mode: 'ai',
+                          reconcileAvailability: true,
+                          expectedAvailabilityHash: draft.availabilityHash,
+                        })
+                      }
+                    >
+                      Regenerate automatic blocks
+                    </Button>
+                  </Group>
                 )}
               </Alert>
             ))}

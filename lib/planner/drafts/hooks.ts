@@ -27,6 +27,7 @@ export function useWorkingDraft(date: string) {
   const undo = trpc.plannerDraft.undo.useMutation(options);
   const redo = trpc.plannerDraft.redo.useMutation(options);
   const refresh = trpc.plannerDraft.refresh.useMutation(options);
+  const keepAvailability = trpc.plannerDraft.keepAvailability.useMutation(options);
   const command = () => ({
     date,
     requestId: crypto.randomUUID(),
@@ -67,12 +68,15 @@ export function useWorkingDraft(date: string) {
     undo,
     redo,
     refresh,
+    keepAvailability,
     apply,
     createBlock,
     createLeisure,
     updateBlockTime,
     removeBlock,
-    busy: [edit, apply, generate, accept, cancel, undo, redo, refresh].some((m) => m.isPending),
+    busy: [edit, apply, generate, accept, cancel, undo, redo, refresh, keepAvailability].some(
+      (m) => m.isPending
+    ),
     error:
       query.error ??
       edit.error ??
@@ -82,6 +86,7 @@ export function useWorkingDraft(date: string) {
       cancel.error ??
       undo.error ??
       redo.error ??
-      refresh.error,
+      refresh.error ??
+      keepAvailability.error,
   };
 }

@@ -338,6 +338,92 @@ suite('persistent draft lifecycle on isolated PostgreSQL', () => {
     });
     expect((await draftService.read(owner, date)).draft?.state.blocks).toHaveLength(1);
   });
+  it('keeps availability changes stale through manual edits and history navigation', async () => {
+    await draftService.apply(owner, await add());
+    await prisma.dateAvailabilityOverride.create({
+      data: { userId: owner, date: at('00:00') },
+    });
+    const block = (await draftService.read(owner, date)).draft!.state.blocks[0];
+    await editWorkingDraft(owner, {
+      ...(await command()),
+      action: 'move',
+      blockId: block.id,
+      startsAt: `${date} 11:00`,
+      endsAt: `${date} 11:30`,
+    });
+    expect((await draftService.snapshot(owner, date, true)).draft?.stale).toBe(true);
+    await draftService.history(owner, await command(), 'undo');
+    expect((await draftService.snapshot(owner, date, true)).draft?.stale).toBe(true);
+    await draftService.history(owner, await command(), 'redo');
+    expect((await draftService.snapshot(owner, date, true)).draft?.stale).toBe(true);
+    await expect(draftService.accept(owner, await command())).rejects.toMatchObject({
+      code: 'CONFLICT',
+    });
+  });
+  it('restores draft availability as a date override without changing blocks', async () => {
+    await draftService.apply(owner, await add());
+    const before = (await draftService.read(owner, date)).draft!.state;
+    await prisma.dateAvailabilityOverride.create({ data: { userId: owner, date: at('00:00') } });
+    const request = {
+      ...(await command()),
+      expectedAvailabilityHash: (await draftService.snapshot(owner, date, true)).snapshot
+        .availabilityHash,
+    };
+    await expect(draftService.keepAvailability(randomUUID(), request)).rejects.toBeDefined();
+    await expect(
+      draftService.keepAvailability(owner, {
+        ...request,
+        expectedAvailabilityHash: '0'.repeat(64),
+        requestId: randomUUID(),
+      })
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+    await draftService.keepAvailability(owner, request);
+    const result = await draftService.read(owner, date);
+    expect(result.draft?.state).toEqual(before);
+    expect((await draftService.snapshot(owner, date)).draft?.stale).toBe(false);
+    const override = await prisma.dateAvailabilityOverride.findUniqueOrThrow({
+      where: { userId_date: { userId: owner, date: at('00:00') } },
+      include: { slots: true },
+    });
+    expect(override.slots).toEqual([
+      expect.objectContaining({ startMinute: 540, endMinute: 1020 }),
+    ]);
+    await expect(
+      draftService.keepAvailability(owner, { ...request, requestId: randomUUID() })
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+  });
+  it('leaves the stale draft and saved availability intact when reconciliation generation fails', async () => {
+    await draftService.apply(owner, await add());
+    await prisma.dateAvailabilityOverride.create({
+      data: {
+        userId: owner,
+        date: at('00:00'),
+        slots: { create: { position: 0, startMinute: 600, endMinute: 900 } },
+      },
+    });
+    const before = (await draftService.read(owner, date)).draft!;
+    jest
+      .mocked(requireModelSelection)
+      .mockResolvedValue({ provider: 'ollama', modelId: 'fixture' });
+    jest.mocked(generateStructured).mockRejectedValue(new Error('Synthetic model failure'));
+    await expect(
+      generateWorkingDraft(owner, {
+        ...(await command()),
+        mode: 'ai',
+        reconcileAvailability: true,
+        expectedAvailabilityHash: before.availabilityHash,
+      })
+    ).rejects.toThrow();
+    const after = (await draftService.read(owner, date)).draft!;
+    expect(after.state).toEqual(before.state);
+    expect(after.version).toBe(before.version);
+    expect((await draftService.snapshot(owner, date, true)).draft?.stale).toBe(true);
+    expect(
+      await prisma.dateAvailabilitySlot.count({
+        where: { override: { userId: owner, date: at('00:00') } },
+      })
+    ).toBe(1);
+  });
   it('rolls promotion back if any later write fails', async () => {
     await draftService.apply(owner, await add());
     // Isolated-schema trigger exercises a real failure after plan/blocks are written.
@@ -452,7 +538,20 @@ suite('persistent draft lifecycle on isolated PostgreSQL', () => {
       (b) => b.category === 'LEISURE' && b.source === 'PLANNER'
     );
     expect(generatedLeisure).toBeDefined();
-    await generateWorkingDraft(owner, { ...(await command()), mode: 'ai' });
+    await prisma.dateAvailabilityOverride.create({
+      data: {
+        userId: owner,
+        date: at('00:00'),
+        slots: { create: { position: 0, startMinute: 540, endMinute: 1020 } },
+      },
+    });
+    await generateWorkingDraft(owner, {
+      ...(await command()),
+      mode: 'ai',
+      reconcileAvailability: true,
+      expectedAvailabilityHash: (await draftService.read(owner, date)).draft!.availabilityHash,
+    });
+    expect((await draftService.snapshot(owner, date)).draft?.stale).toBe(false);
     const regenerated = (await draftService.read(owner, date)).draft!;
     expect(regenerated.state.blocks.some((b) => b.id === manualLeisure.id)).toBe(true);
     expect(regenerated.state.blocks.some((b) => b.id === generatedLeisure!.id)).toBe(false);
