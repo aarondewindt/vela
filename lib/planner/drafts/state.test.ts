@@ -6,10 +6,12 @@ import { wallInstant } from '../proposals/time';
 import {
   applyDocument,
   initialState,
+  guidanceOnlyAvailabilityChange,
   inputHash,
   netDocument,
   scheduleHash,
   draftAcceptanceConflicts,
+  draftAvailabilityAdvisories,
   validateDraft,
   withDraft,
 } from './state';
@@ -17,6 +19,33 @@ import { planningCandidates } from '../generation/candidates';
 import { existingBlocks, validateProposal } from '../proposals/validate';
 
 const now = at('08:00');
+it('recommends keeping the schedule only when slot names or guidance change', () => {
+  const before = fixture().availabilitySnapshot;
+  const slot = before.slots[0];
+  const changed = { ...before, slots: [{ ...slot, guidance: 'Focus first' }] };
+  expect(guidanceOnlyAvailabilityChange(before, changed)).toBe(true);
+  expect(guidanceOnlyAvailabilityChange(before, before)).toBe(false);
+  expect(guidanceOnlyAvailabilityChange(before, { ...changed, timezone: 'Europe/Amsterdam' })).toBe(
+    false
+  );
+  expect(
+    guidanceOnlyAvailabilityChange(before, {
+      ...changed,
+      slots: [{ ...changed.slots[0], startMinute: 600 }],
+    })
+  ).toBe(false);
+  const detached = {
+    ...changed,
+    origin: 'DATE_OVERRIDE' as const,
+    slots: [{ ...changed.slots[0], id: taskId(94), origin: 'DATE_OVERRIDE' as const }],
+  };
+  expect(guidanceOnlyAvailabilityChange(before, detached)).toBe(false);
+  expect(
+    guidanceOnlyAvailabilityChange(before, detached, [
+      { sourceTemplateId: before.templateId, sourceLogicalSlotId: before.slots[0].id },
+    ])
+  ).toBe(true);
+});
 it('retains taskless leisure identity when a manual draft is revalidated for acceptance', () => {
   const s = fixture();
   const base = initialState(s);
@@ -312,6 +341,40 @@ it('manual policy permits availability, category, leisure and estimate overrides
       now
     )
   ).toThrow();
+});
+
+it('treats slot category policy as advice for tasks and leisure, but not meals or calendar events', () => {
+  const s = fixture([30]);
+  s.tasks[0].category = 'LIFE';
+  s.effectiveAvailability.slots[0].policy = { mode: 'ALLOW_ONLY', categories: ['WORK'] };
+  const placed = applyDocument(
+    s,
+    initialState(s),
+    { schemaVersion: 1, operations: [addTask(taskId(1), '10:00', '10:30')] },
+    'manual',
+    now
+  );
+  const block = placed.blocks[0];
+  const state = {
+    ...placed,
+    blocks: [
+      block,
+      { ...block, id: taskId(42), taskId: null, category: 'LEISURE' as const },
+      {
+        ...block,
+        id: taskId(43),
+        taskId: null,
+        category: 'REST' as const,
+        mealKind: 'LUNCH' as const,
+      },
+      { ...block, id: taskId(44), taskId: null, calendarEventId: taskId(45) },
+      { ...block, id: taskId(46), status: 'DONE' as const },
+    ],
+  };
+  expect(draftAvailabilityAdvisories(s, state)).toEqual([
+    expect.objectContaining({ code: 'CATEGORY_POLICY', blockId: block.id }),
+    expect.objectContaining({ code: 'CATEGORY_POLICY', blockId: taskId(42) }),
+  ]);
 });
 
 it('manual retime supports leading-edge resize while retaining identity and intent', () => {

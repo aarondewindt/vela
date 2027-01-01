@@ -1,6 +1,10 @@
 /** @jest-environment node */
 jest.mock('server-only', () => ({}));
 jest.mock('./records', () => ({ workspaceRecords: { propose: jest.fn(), find: jest.fn() } }));
+jest.mock('./availability', () => ({
+  availabilityInstructionSchema: jest.requireActual('./availability').availabilityInstructionSchema,
+  workspaceAvailability: { propose: jest.fn(), listTemplates: jest.fn() },
+}));
 jest.mock('ai', () => ({ tool: (value: unknown) => value }));
 jest.mock('../drafts/generation', () => ({ generateWorkingDraft: jest.fn() }));
 jest.mock('../drafts/planning', () => ({ draftInstruction: jest.fn() }));
@@ -16,6 +20,7 @@ import { draftService } from '../drafts/service';
 import { reviewDayPlan } from '../review/service';
 import { Clarification } from '../conversation/resolve';
 import { planningTools, planningGuidance } from './tools';
+import { workspaceAvailability } from './availability';
 const date = '2030-01-07';
 const id = '00000000-0000-4000-8000-000000000001';
 const edit = {
@@ -66,6 +71,28 @@ it('calls the shared draft generator with independent model configuration and no
   expect(result).toEqual({ date, reply: 'Draft schedule updated.', draftUpdated: true });
   expect(draftService.accept).not.toHaveBeenCalled();
   expect(tools).not.toHaveProperty('accept');
+});
+it('creates a date-bound availability preview and exposes no apply tool', async () => {
+  jest.mocked(workspaceAvailability.propose).mockResolvedValue({ id } as any);
+  const tools = planningTools('owner', `${id}:message`, undefined, 'UTC', undefined, id, date);
+  const result = await execute(tools, 'proposeDateAvailability', { action: 'unavailable' });
+  expect(workspaceAvailability.propose).toHaveBeenCalledWith(
+    'owner',
+    id,
+    expect.any(String),
+    date,
+    { action: 'unavailable' },
+    'message'
+  );
+  expect(result).toMatchObject({ date, availabilityProposalId: id });
+  expect(tools).not.toHaveProperty('applyAvailability');
+  await expect(
+    execute(tools, 'proposeDateAvailability', {
+      action: 'template',
+      templateId: id,
+      date: '2030-01-08',
+    })
+  ).rejects.toThrow();
 });
 it('keeps generation guidance bounded and preserves the latest request', () => {
   const latest = 'Clean for an hour then prioritize thesis';

@@ -27,6 +27,7 @@ export async function plannerChatContext(
       ? { ...focusedTask, title: focusedTask.title.slice(0, 240) }
       : undefined,
     availability: day.availability.slice(0, 24),
+    availabilitySlots: workspace.snapshot.effectiveAvailability.slots.slice(0, 100),
     blocks: context.blocks.slice(0, 80).map((block) => ({
       ...block,
       title: block.title.slice(0, 240),

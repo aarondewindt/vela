@@ -45,6 +45,6 @@ export const applyDraftSchema = draftCommandSchema
 export const cancelDraftSchema = draftCommandSchema
   .extend({ confirmed: z.boolean().default(false) })
   .strict();
-export const keepAvailabilitySchema = draftCommandSchema
+export const reconcileDraftSchema = draftCommandSchema
   .extend({ expectedAvailabilityHash: z.string().regex(/^[a-f0-9]{64}$/) })
   .strict();

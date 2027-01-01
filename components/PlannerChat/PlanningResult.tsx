@@ -1,6 +1,7 @@
 'use client';
 import { Button, Stack, Text, Spoiler } from '@mantine/core';
 import { RecordResult } from './RecordResult';
+import { AvailabilityResult } from './AvailabilityResult';
 import { planningResultSchema } from '@/lib/planner/chat/result';
 
 // Schedule changes are visible in the draft DayView. Inventory record previews
@@ -34,6 +35,9 @@ export function PlanningResult({
           id={result.recordProposalId}
           onRevise={onRevise}
         />
+      )}
+      {result.availabilityProposalId && conversationId && (
+        <AvailabilityResult conversationId={conversationId} id={result.availabilityProposalId} />
       )}
       {result.review && (
         <Spoiler maxHeight={0} showLabel="Review details" hideLabel="Hide review details">

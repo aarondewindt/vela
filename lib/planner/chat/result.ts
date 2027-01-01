@@ -5,6 +5,7 @@ export const planningResultSchema = z.object({
   draftUpdated: z.boolean().optional(),
   draftFailed: z.boolean().optional(),
   recordProposalId: z.uuid().optional(),
+  availabilityProposalId: z.uuid().optional(),
   matches: z
     .array(z.object({ id: z.string(), label: z.string() }))
     .max(30)

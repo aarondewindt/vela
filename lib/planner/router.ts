@@ -5,6 +5,7 @@ import { protectedProcedure, router } from '@/lib/trpc/server';
 import { viewConfigSchema } from '@/lib/views/types';
 import { taskPatchSchema, themePatchSchema } from './record-schema';
 import { plannerService } from './service';
+import { availabilityService, editDateWindowsSchema } from './availability/service';
 import { legacyDraftCommands } from './drafts/compatibility';
 
 const id = z.uuid();
@@ -43,6 +44,12 @@ const generatorOptions = z.object({
 });
 
 export const plannerRouter = router({
+  getDateAvailability: protectedProcedure
+    .input(z.object({ date: z.iso.date() }).strict())
+    .query(({ ctx, input }) => availabilityService.resolveForEditor(ctx.userId, input.date)),
+  editDateAvailability: protectedProcedure
+    .input(editDateWindowsSchema)
+    .mutation(({ ctx, input }) => availabilityService.editDateWindows(ctx.userId, input)),
   getMealPreferences: protectedProcedure.query(({ ctx }) => mealService.get(ctx.userId)),
   saveMealPreferences: protectedProcedure
     .input(saveMealPreferencesSchema)

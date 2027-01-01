@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { workspaceRecords } from './records';
+import { availabilityInstructionSchema, workspaceAvailability } from './availability';
 import { dateInTimezone } from '@/lib/nutrition/dates';
 import { createHash } from 'node:crypto';
 import { tool } from 'ai';
@@ -167,6 +168,48 @@ export function planningTools(
       }
     });
   return {
+    listAvailabilityTemplates: tool({
+      description:
+        'List owned, active availability templates available for the selected date. Use exact IDs when proposing a template.',
+      inputSchema: z.object({}).strict(),
+      execute: async () => {
+        if (!conversationId || !workspaceDate) {
+          throw new Error('Workspace conversation required.');
+        }
+        return {
+          date: workspaceDate,
+          templates: await workspaceAvailability.listTemplates(
+            userId,
+            conversationId,
+            workspaceDate
+          ),
+        };
+      },
+    }),
+    proposeDateAvailability: tool({
+      description:
+        'Prepare a reviewed availability change for the selected date only. Edit existing slots by exact slot ID, apply an owned existing template as a date snapshot, reset to the weekly assignment, or mark the date unavailable. Never apply the preview yourself.',
+      inputSchema: availabilityInstructionSchema,
+      execute: (instruction) =>
+        sequential(async () => {
+          if (!conversationId || !workspaceDate) {
+            throw new Error('Workspace conversation required.');
+          }
+          const preview = await workspaceAvailability.propose(
+            userId,
+            conversationId,
+            requestId({ type: 'availability' }),
+            workspaceDate,
+            instruction,
+            turnKey.slice(conversationId.length + 1)
+          );
+          return {
+            date: workspaceDate,
+            availabilityProposalId: preview.id,
+            reply: 'An availability preview is ready. Review it and use Apply to save the change.',
+          };
+        }),
+    }),
     editScheduleBatch: tool({
       description:
         'Apply several explicit schedule edits in ONE atomic undoable draft revision. Use this instead of separate mutation calls for a multi-part user instruction. All actions must target the same date. Generation uses generateDayPlan instead.',

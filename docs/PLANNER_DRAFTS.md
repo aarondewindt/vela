@@ -51,6 +51,27 @@ complete net validation. An active-base conflict requires preserving the draft f
 comparison or cancelling and starting from the new active version. No automatic
 merge can overwrite authoritative changes.
 
+Manual edits and undo/redo remain available while inputs are stale. When the
+original input baseline cannot be reconstructed, the draft retains its previous
+hash and a durable reconciliation marker; editing or restoring an earlier
+revision never silently adopts current inputs. Older drafts acquire an availability
+baseline only while their original inputs can still be verified. If no baseline
+exists after inputs change, restoring the old availability is unavailable, but
+the schedule can still be edited, cancelled or reconciled against current inputs.
+Explicit reconciliation can adopt a changed Planner timezone while preserving
+block instants; blocks outside the new local day remain hard conflicts to resolve.
+
+The draft read returns deterministic availability and category-policy advisories
+for planned blocks. These describe the current resolved slots and remain separate
+from acceptance conflicts: manually reviewed availability or category mismatches
+do not block acceptance. Meals and calendar events are not filtered by slot
+category policy.
+
+When explicitly regenerating against an unavailable date, the scheduler skips
+the model and removes eligible automatic blocks in one revision while retaining
+manual and protected blocks. Retained planning constraints and request receipts
+are saved in the same operation, so retrying does not duplicate the revision.
+
 Manual edits enforce ownership, references, selected-day bounds, positive whole-minute
 duration and protected/locked history. They intentionally permit temporary block,
 and busy-event overlaps, placement outside availability, category or

@@ -2,6 +2,9 @@ import { fireEvent, screen } from '@testing-library/react';
 import { render } from '@/test-utils';
 import { PlanningResult } from './PlanningResult';
 jest.mock('./RecordResult', () => ({ RecordResult: () => <div>Record preview</div> }));
+jest.mock('./AvailabilityResult', () => ({
+  AvailabilityResult: () => <div>Availability preview</div>,
+}));
 const id = '00000000-0000-4000-8000-000000000001';
 it('does not restore obsolete interactive scheduling cards or verbose generation reports', () => {
   const { container } = render(
@@ -42,4 +45,13 @@ it('preserves inventory record approval and ambiguity choices', () => {
   expect(screen.getByText('Record preview')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Report' }));
   expect(choose).toHaveBeenCalledWith(id);
+});
+it('renders a reviewed availability preview from a planner tool result', () => {
+  render(
+    <PlanningResult
+      value={{ date: '2030-01-07', reply: 'Preview ready', availabilityProposalId: id }}
+      conversationId={id}
+    />
+  );
+  expect(screen.getByText('Availability preview')).toBeInTheDocument();
 });

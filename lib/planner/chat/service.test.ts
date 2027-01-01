@@ -34,7 +34,12 @@ beforeEach(() => {
     blocks: Array.from({ length: 81 }, (_, id) => ({ id, title: 'B'.repeat(300) })),
     candidates: Array.from({ length: 45 }, (_, id) => ({ id, title: 'T'.repeat(300) })),
   });
-  (draftService.snapshot as jest.Mock).mockResolvedValue({ snapshot: {}, draft: null });
+  (draftService.snapshot as jest.Mock).mockResolvedValue({
+    snapshot: {
+      effectiveAvailability: { slots: Array.from({ length: 101 }, (_, id) => ({ id })) },
+    },
+    draft: null,
+  });
   (plannerService.getDayData as jest.Mock).mockResolvedValue({
     availability: [{ start: '09:00', end: '17:00' }],
     privateExtra: 'never send',
@@ -46,6 +51,7 @@ it('loads owner-scoped day context and bounds the records and titles sent to the
   expect(plannerService.getDayData).toHaveBeenCalledWith('owner', input.date);
   expect(result.blocks).toHaveLength(80);
   expect(result.candidates).toHaveLength(40);
+  expect(result.availabilitySlots).toHaveLength(100);
   expect(result.candidates[0].title).toHaveLength(240);
   expect(result).toMatchObject({
     omittedBlocks: 1,

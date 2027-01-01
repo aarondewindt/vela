@@ -36,13 +36,13 @@ import {
   IconTargetArrow,
 } from '@tabler/icons-react';
 import {
-  useApplyStandardAvailabilityMutation,
   useDayDataQuery,
+  useDateAvailabilityQuery,
+  useEditDateAvailabilityMutation,
   useTasksQuery,
   useThemesQuery,
   useUnskipBlockMutation,
   useUpdateBlockOutcomeMutation,
-  useUpdateDayAvailabilityMutation,
 } from '@/lib/planner/query';
 import { usePlannerStore } from '@/lib/planner/store';
 import { planningCategories, planningCategoryLabels, type TaskRow } from '@/lib/planner/tasks';
@@ -64,19 +64,6 @@ const categoryColors: Record<string, string> = {
 type PlannerLayer = 'tasks' | 'availability';
 type ScheduleView = 'schedule' | 'agenda';
 
-function getMinuteInDay(value: Date, timezone: string, date: string) {
-  const local = localDateTime(value, timezone);
-  const localDate = local.slice(0, 10);
-  const [hour, minute] = local.slice(11, 16).split(':').map(Number);
-  if (localDate === date) {
-    return hour * 60 + minute;
-  }
-  if (localDate === shiftDate(date, 1) && hour === 0 && minute === 0) {
-    return 1440;
-  }
-  return -1;
-}
-
 function getMinuteFromLocalDateTime(value: string, date: string) {
   const localDate = value.slice(0, 10);
   const [hour, minute] = value.slice(11, 16).split(':').map(Number);
@@ -92,6 +79,12 @@ function shiftDate(value: string, amount: number) {
   const date = new Date(`${value}T00:00:00.000Z`);
   date.setUTCDate(date.getUTCDate() + amount);
   return date.toISOString().slice(0, 10);
+}
+
+function localMinute(date: string, minute: number) {
+  const day = minute === 1440 ? shiftDate(date, 1) : date;
+  const value = minute % 1440;
+  return `${day}T${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}:00`;
 }
 
 function localDateTime(value: Date, timezone: string) {
@@ -160,13 +153,13 @@ export function TodayView() {
   const setSelectedDate = usePlannerStore((state) => state.setSelectedDate);
   const setAsideOpened = useAppShellStore((state) => state.set_aside_opened);
   const dayQuery = useDayDataQuery(selectedDate);
+  const availabilityQuery = useDateAvailabilityQuery(selectedDate);
   const tasksQuery = useTasksQuery();
   const themesQuery = useThemesQuery();
   const workspace = useWorkingDraft(selectedDate);
   const { draft, createBlock, updateBlockTime, removeBlock } = workspace;
   const acceptDraft = workspace.accept;
-  const applyStandardAvailability = useApplyStandardAvailabilityMutation();
-  const updateDayAvailability = useUpdateDayAvailabilityMutation();
+  const updateDayAvailability = useEditDateAvailabilityMutation();
   const unskipBlock = useUnskipBlockMutation();
   const outcome = useUpdateBlockOutcomeMutation();
 
@@ -194,7 +187,23 @@ export function TodayView() {
   const [clearPlanOpen, setClearPlanOpen] = useState(false);
   const dayData = draftDayData(dayQuery.data, draft);
   const plan = dayData?.plan;
-  const timezone = dayData?.timezone ?? 'Europe/Amsterdam';
+  const timezone =
+    (layer === 'tasks' && draft ? draft.timezone : undefined) ??
+    availabilityQuery.data?.snapshot.timezone ??
+    dayData?.timezone ??
+    'Europe/Amsterdam';
+  // Owners not yet migrated to canonical weekly assignments retain their
+  // existing weekly hours until they explicitly edit this date.
+  const editorWindows =
+    availabilityQuery.data?.snapshot.origin === 'UNASSIGNED_WEEKDAY' &&
+    !availabilityQuery.data.snapshot.assignmentId
+      ? availabilityQuery.data.legacyWindows.map((window) => ({
+          id: null,
+          startMinute: window.startMinute,
+          endMinute: window.endMinute,
+          name: null,
+        }))
+      : (availabilityQuery.data?.snapshot.slots ?? []);
   const blocks = plan?.dailyBlocks ?? [];
   const tasks = tasksQuery.data ?? [];
   const scheduledTaskIds = new Set(
@@ -208,7 +217,7 @@ export function TodayView() {
   const selectedTask = selectedBlock?.taskOccurrence?.taskId
     ? tasks.find((task) => task.id === selectedBlock.taskOccurrence?.taskId)
     : undefined;
-  const hasAvailability = (dayData?.availability.length ?? 0) > 0;
+  const hasAvailability = editorWindows.length > 0;
   const busyEvents = (dayData?.events ?? []).filter((event) => event.isBusy);
   const legendItems =
     colorBy === 'category'
@@ -236,18 +245,18 @@ export function TodayView() {
     const availabilityEvents =
       layer !== 'availability'
         ? []
-        : (dayData?.availability ?? []).flatMap((window) => {
-            const startMinute = getMinuteInDay(window.start, timezone, selectedDate);
-            const endMinute = getMinuteInDay(window.end, timezone, selectedDate);
+        : editorWindows.flatMap((window) => {
+            const startMinute = window.startMinute;
+            const endMinute = window.endMinute;
             if (startMinute < 0 || endMinute <= startMinute) {
               return [];
             }
             return [
               {
                 id: `availability:${startMinute}:${endMinute}`,
-                title: 'Availability',
-                start: localDateTime(window.start, timezone),
-                end: localDateTime(window.end, timezone),
+                title: window.name ?? 'Availability',
+                start: localMinute(selectedDate, startMinute),
+                end: localMinute(selectedDate, endMinute),
                 color: 'teal',
                 variant: 'light' as const,
                 display: 'background' as const,
@@ -313,7 +322,7 @@ export function TodayView() {
     draft,
     dayQuery.data?.plan?.dailyBlocks,
     colorBy,
-    dayData?.availability,
+    availabilityQuery.data,
     dayData?.events,
     dayData?.plan?.dailyBlocks,
     layer,
@@ -327,9 +336,9 @@ export function TodayView() {
     outcome.error ??
     workspace.error ??
     dayQuery.error ??
+    availabilityQuery.error ??
     tasksQuery.error ??
     acceptDraft.error ??
-    applyStandardAvailability.error ??
     updateDayAvailability.error ??
     createBlock.error ??
     updateBlockTime.error ??
@@ -392,9 +401,13 @@ export function TodayView() {
       if (newStartMinute < 0 || newEndMinute <= newStartMinute) {
         return;
       }
-      const windows = (dayData?.availability ?? []).map((window) => ({
-        startMinute: getMinuteInDay(window.start, timezone, selectedDate),
-        endMinute: getMinuteInDay(window.end, timezone, selectedDate),
+      if (!availabilityQuery.data) {
+        return;
+      }
+      const windows = editorWindows.map((window) => ({
+        id: window.id,
+        startMinute: window.startMinute,
+        endMinute: window.endMinute,
       }));
       const index = windows.findIndex(
         (window) =>
@@ -404,15 +417,23 @@ export function TodayView() {
       if (index < 0) {
         return;
       }
-      windows[index] = { startMinute: newStartMinute, endMinute: newEndMinute };
-      updateDayAvailability.mutate({ date: selectedDate, windows });
+      windows[index] = { ...windows[index], startMinute: newStartMinute, endMinute: newEndMinute };
+      updateDayAvailability.mutate({
+        date: selectedDate,
+        expectedHash: availabilityQuery.data.hash,
+        windows,
+      });
     }
   };
 
   const addAvailabilityWindow = () => {
-    const windows = (dayData?.availability ?? []).map((window) => ({
-      startMinute: getMinuteInDay(window.start, timezone, selectedDate),
-      endMinute: getMinuteInDay(window.end, timezone, selectedDate),
+    if (!availabilityQuery.data) {
+      return;
+    }
+    const windows = editorWindows.map((window) => ({
+      id: window.id,
+      startMinute: window.startMinute,
+      endMinute: window.endMinute,
     }));
     for (const duration of [60, 15]) {
       for (let startMinute = 6 * 60; startMinute + duration <= 1440; startMinute += 15) {
@@ -424,7 +445,8 @@ export function TodayView() {
         ) {
           updateDayAvailability.mutate({
             date: selectedDate,
-            windows: [...windows, { startMinute, endMinute }].toSorted(
+            expectedHash: availabilityQuery.data.hash,
+            windows: [...windows, { id: null, startMinute, endMinute }].toSorted(
               (a, b) => a.startMinute - b.startMinute
             ),
           });
@@ -435,13 +457,14 @@ export function TodayView() {
   };
 
   const removeSelectedAvailability = () => {
-    if (!selectedAvailabilityWindow) {
+    if (!selectedAvailabilityWindow || !availabilityQuery.data) {
       return;
     }
-    const windows = (dayData?.availability ?? [])
+    const windows = editorWindows
       .map((window) => ({
-        startMinute: getMinuteInDay(window.start, timezone, selectedDate),
-        endMinute: getMinuteInDay(window.end, timezone, selectedDate),
+        id: window.id,
+        startMinute: window.startMinute,
+        endMinute: window.endMinute,
       }))
       .filter(
         (window) =>
@@ -449,7 +472,7 @@ export function TodayView() {
           window.endMinute !== selectedAvailabilityWindow.endMinute
       );
     updateDayAvailability.mutate(
-      { date: selectedDate, windows },
+      { date: selectedDate, expectedHash: availabilityQuery.data.hash, windows },
       { onSuccess: () => setSelectedAvailabilityWindow(null) }
     );
   };
@@ -725,6 +748,7 @@ export function TodayView() {
               <PlannerToolbar
                 date={selectedDate}
                 hasDraft={Boolean(draft)}
+                stale={draft?.stale ?? false}
                 canUndo={draft?.canUndo ?? false}
                 canRedo={draft?.canRedo ?? false}
                 busy={workspace.busy}
@@ -827,51 +851,91 @@ export function TodayView() {
             data-active={workspaceSurface === 'schedule' || undefined}
             aria-label="Day schedule"
           >
+            {layer === 'availability' &&
+              availabilityQuery.data?.snapshot.origin === 'UNASSIGNED_WEEKDAY' &&
+              !availabilityQuery.data.snapshot.assignmentId &&
+              availabilityQuery.data.legacyWindows.length > 0 && (
+                <Alert color="yellow" title="Legacy weekly hours" m="xs">
+                  These hours have not been saved as Planner availability. Edit this date to save a
+                  snapshot for scheduling.
+                </Alert>
+              )}
             {draft?.conflicts.map((message) => (
               <Alert key={message} color="yellow" title="Draft needs attention" m="xs">
                 {message}
                 {message.includes('active schedule or relevant planning inputs changed') && (
-                  <Group gap="xs">
-                    <Button
-                      size="xs"
-                      variant="subtle"
-                      disabled={workspace.busy}
-                      onClick={() => workspace.refresh.mutate(workspace.command())}
-                    >
-                      Refresh inputs, keep schedule
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="subtle"
-                      disabled={workspace.busy}
-                      onClick={() =>
-                        workspace.keepAvailability.mutate({
-                          ...workspace.command(),
-                          expectedAvailabilityHash: draft.availabilityHash,
-                        })
-                      }
-                    >
-                      Keep draft availability
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="subtle"
-                      disabled={workspace.busy}
-                      onClick={() =>
-                        workspace.generate.mutate({
-                          ...workspace.command(),
-                          mode: 'ai',
-                          reconcileAvailability: true,
-                          expectedAvailabilityHash: draft.availabilityHash,
-                        })
-                      }
-                    >
-                      Regenerate automatic blocks
-                    </Button>
-                  </Group>
+                  <Stack gap="xs">
+                    {draft.guidanceOnlyAvailabilityChange && (
+                      <Text size="sm">
+                        Availability changed only in slot names or guidance. Refreshing inputs keeps
+                        the schedule.
+                      </Text>
+                    )}
+                    {!draft.canRestoreAvailability && (
+                      <Text size="sm">
+                        This older draft has no saved availability snapshot. You can use current
+                        availability, regenerate automatic blocks, or cancel the draft.
+                      </Text>
+                    )}
+                    <Group gap="xs">
+                      <Button
+                        size="xs"
+                        variant="subtle"
+                        disabled={workspace.busy}
+                        onClick={() =>
+                          workspace.refresh.mutate({
+                            ...workspace.command(),
+                            expectedAvailabilityHash: draft.availabilityHash,
+                          })
+                        }
+                      >
+                        Refresh inputs, keep schedule
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="subtle"
+                        disabled={workspace.busy || !draft.canRestoreAvailability}
+                        onClick={() =>
+                          workspace.keepAvailability.mutate({
+                            ...workspace.command(),
+                            expectedAvailabilityHash: draft.availabilityHash,
+                          })
+                        }
+                      >
+                        Keep draft availability
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="subtle"
+                        disabled={workspace.busy}
+                        onClick={() =>
+                          workspace.generate.mutate({
+                            ...workspace.command(),
+                            mode: 'ai',
+                            reconcileAvailability: true,
+                            expectedAvailabilityHash: draft.availabilityHash,
+                          })
+                        }
+                      >
+                        Regenerate automatic blocks
+                      </Button>
+                    </Group>
+                  </Stack>
                 )}
               </Alert>
             ))}
+            {draft && draft.advisories.length > 0 && (
+              <Alert color="yellow" title="Availability advice" m="xs">
+                <Text size="sm">
+                  These are advisory. Resolve any other conflicts before accepting.
+                </Text>
+                {draft.advisories.map((item) => (
+                  <Text key={`${item.code}:${item.blockId}`} size="sm">
+                    {item.message}
+                  </Text>
+                ))}
+              </Alert>
+            )}
             <div className={draft ? classes.dualCalendars : undefined}>
               {draft && (
                 <div aria-label="Active schedule, read only">
@@ -1095,38 +1159,36 @@ export function TodayView() {
         <Stack>
           <Text size="sm" c="dimmed">
             Standard hours set weekdays to 08:00–08:45, 12:00–13:00, and 17:15–00:00, and weekends
-            to 10:00–00:00. Applying every week replaces your current weekly availability.
+            to 10:00–00:00. This applies only to the selected date.
           </Text>
           <Button
             variant="default"
-            loading={applyStandardAvailability.isPending}
-            onClick={() =>
-              applyStandardAvailability.mutate(
-                { date: selectedDate, scope: 'date' },
+            loading={updateDayAvailability.isPending}
+            disabled={!availabilityQuery.data}
+            onClick={() => {
+              if (!availabilityQuery.data) {
+                return;
+              }
+              const weekday = new Date(`${selectedDate}T00:00:00Z`).getUTCDay();
+              const windows =
+                weekday === 0 || weekday === 6
+                  ? [{ id: null, startMinute: 600, endMinute: 1440 }]
+                  : [
+                      { id: null, startMinute: 480, endMinute: 525 },
+                      { id: null, startMinute: 720, endMinute: 780 },
+                      { id: null, startMinute: 1035, endMinute: 1440 },
+                    ];
+              updateDayAvailability.mutate(
+                { date: selectedDate, expectedHash: availabilityQuery.data.hash, windows },
                 {
                   onSuccess: () => {
                     setAvailabilityOpen(false);
                   },
                 }
-              )
-            }
+              );
+            }}
           >
             This day only
-          </Button>
-          <Button
-            loading={applyStandardAvailability.isPending}
-            onClick={() =>
-              applyStandardAvailability.mutate(
-                { date: selectedDate, scope: 'recurring' },
-                {
-                  onSuccess: () => {
-                    setAvailabilityOpen(false);
-                  },
-                }
-              )
-            }
-          >
-            Every week
           </Button>
         </Stack>
       </Modal>

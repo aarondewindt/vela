@@ -132,6 +132,20 @@ export async function generateWorkingDraft(
     }
   );
   if (s.effectiveAvailability.slots.length === 0) {
+    if (input.reconcileAvailability && draft) {
+      if (receipt) {
+        return receipt;
+      }
+      return draftService.applyGenerated(
+        userId,
+        command,
+        { schemaVersion: 1, operations: removals, generation: generated.report },
+        originalHash,
+        { snapshot: s.availabilitySnapshot, hash: s.availabilityHash },
+        s.hash,
+        true
+      );
+    }
     return {
       draftId: draft?.id ?? null,
       version: draft?.version ?? 0,

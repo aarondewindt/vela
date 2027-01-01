@@ -1,6 +1,6 @@
 import "server-only";
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
@@ -38,7 +38,7 @@ const policySchema = z
     }
   });
 
-const slotValueSchema = z
+export const slotValueSchema = z
   .object({
     startMinute: z.number().int().min(0).max(1439),
     endMinute: z.number().int().min(1).max(1440),
@@ -92,6 +92,23 @@ const dateOverrideSchema = z
     slots: z.array(dateSlotSchema).max(100),
   })
   .strict();
+export const editDateWindowsSchema = z
+  .object({
+    date: z.iso.date(),
+    expectedHash: z.string().regex(/^[a-f0-9]{64}$/),
+    windows: z
+      .array(
+        z
+          .object({
+            id: z.string().nullable(),
+            startMinute: z.number().int().min(0).max(1439),
+            endMinute: z.number().int().min(1).max(1440),
+          })
+          .strict()
+      )
+      .max(100),
+  })
+  .strict();
 const timezoneSchema = z
   .object({ timezone: z.string().trim().max(64), effectiveDate: z.iso.date().optional() })
   .strict()
@@ -130,7 +147,7 @@ function badRequest(message: string) {
   return new TRPCError({ code: "BAD_REQUEST", message });
 }
 
-function validateSlotSet(
+export function validateSlotSet(
   slots: z.output<typeof templateSlotSchema>[] | z.output<typeof dateSlotSchema>[],
 ) {
   // The canonical resolver owns ordering, overlap and boundary validation.
@@ -157,7 +174,7 @@ function validateSlotSet(
   });
 }
 
-async function userToday(client: AvailabilityClient, userId: string, now: Date) {
+export async function userToday(client: AvailabilityClient, userId: string, now: Date) {
   const user = await client.user.findUnique({ where: { id: userId }, select: { timezone: true } });
   if (!user) {
     throw new TRPCError({ code: "NOT_FOUND", message: "User not found." });
@@ -207,6 +224,7 @@ export async function resolveAvailabilityWithClient(
   client: AvailabilityClient,
   userId: string,
   date: string,
+  ignoreDateOverride = false,
 ): Promise<EffectiveAvailability> {
   const calendarDate = day(date);
   const weekday = calendarDate.getUTCDay();
@@ -216,7 +234,7 @@ export async function resolveAvailabilityWithClient(
       orderBy: { effectiveDate: "desc" },
     }),
     client.user.findUnique({ where: { id: userId }, select: { timezone: true } }),
-    client.dateAvailabilityOverride.findUnique({
+    ignoreDateOverride ? Promise.resolve(null) : client.dateAvailabilityOverride.findUnique({
       where: { userId_date: { userId, date: calendarDate } },
       include: { slots: { orderBy: { position: "asc" } } },
     }),
@@ -442,11 +460,162 @@ function dateSlotData(slots: z.output<typeof dateSlotSchema>[]) {
   }));
 }
 
+async function editorState(client: AvailabilityClient, userId: string, snapshot: EffectiveAvailability) {
+  const hash = availabilitySnapshotHash(snapshot);
+  if (snapshot.origin !== "UNASSIGNED_WEEKDAY" || snapshot.assignmentId) {
+    return { hash, legacyWindows: [] };
+  }
+  const date = day(snapshot.date);
+  const [override, windows] = await Promise.all([
+    client.dayOverride.findUnique({
+      where: { userId_overrideDate: { userId, overrideDate: date } },
+      select: { workMode: true, startTime: true, endTime: true, availabilityWindows: { select: { startMinute: true, endMinute: true }, orderBy: [{ startMinute: "asc" }, { endMinute: "asc" }] } },
+    }),
+    client.availabilityWindow.findMany({
+      where: { userId, weekday: date.getUTCDay(), isActive: true },
+      select: { startMinute: true, endMinute: true },
+      orderBy: [{ startMinute: "asc" }, { endMinute: "asc" }],
+    }),
+  ]);
+  const legacyWindows = override?.workMode === "CUSTOM"
+    ? override.availabilityWindows.length
+      ? override.availabilityWindows
+      : override.startTime && override.endTime
+        ? [{ startMinute: override.startTime.getUTCHours() * 60 + override.startTime.getUTCMinutes(), endMinute: override.endTime.getUTCHours() * 60 + override.endTime.getUTCMinutes() }]
+        : []
+    : override?.workMode === "PTO" || override?.workMode === "NO_WORK" ? [] : windows;
+  return {
+    hash: !override && windows.length === 0 ? hash : createHash("sha256").update(JSON.stringify({ hash, override, windows })).digest("hex"),
+    legacyWindows: legacyWindows.filter((window) => window.endMinute > window.startMinute),
+  };
+}
+
 export const availabilityService = {
   async resolve(userId: string, date: string) {
     z.iso.date().parse(date);
     const snapshot = await resolveAvailabilityWithClient(prisma, userId, date);
     return { snapshot, hash: availabilitySnapshotHash(snapshot) };
+  },
+
+  async resolveForEditor(userId: string, date: string) {
+    z.iso.date().parse(date);
+    return prisma.$transaction(async (tx) => {
+    const snapshot = await resolveAvailabilityWithClient(tx, userId, date);
+    return { snapshot, ...(await editorState(tx, userId, snapshot)) };
+    }, { isolationLevel: "RepeatableRead" });
+  },
+
+  async editDateWindows(
+    userId: string,
+    raw: z.input<typeof editDateWindowsSchema>,
+    now = new Date()
+  ) {
+    const input = editDateWindowsSchema.parse(raw);
+    return availabilityTransaction(async (tx) => {
+      const { today } = await userToday(tx, userId, now);
+      if (input.date < today) {
+        throw badRequest('Past availability cannot be edited.');
+      }
+      const current = await resolveAvailabilityWithClient(tx, userId, input.date);
+      if ((await editorState(tx, userId, current)).hash !== input.expectedHash) {
+        throw new TRPCError({
+          code: 'CONFLICT',
+          message: 'Availability changed. Reload before editing.',
+        });
+      }
+      const ids = input.windows.flatMap((window) => (window.id ? [window.id] : []));
+      if (
+        new Set(ids).size !== ids.length ||
+        ids.some((id) => !current.slots.some((slot) => slot.id === id))
+      ) {
+        throw badRequest('Availability slots changed. Reload before editing.');
+      }
+      if (
+        current.slots.length > 0 &&
+        input.windows.length === current.slots.length &&
+        input.windows.every((window, index) => {
+          const slot = current.slots[index];
+          return window.id === slot.id && window.startMinute === slot.startMinute && window.endMinute === slot.endMinute;
+        })
+      ) {
+        return { snapshot: current, hash: availabilitySnapshotHash(current) };
+      }
+      let slots: z.output<typeof dateSlotSchema>[];
+      try {
+        slots = input.windows.map((window) => {
+          const previous = current.slots.find((slot) => slot.id === window.id);
+          return dateSlotSchema.parse({
+            startMinute: window.startMinute,
+            endMinute: window.endMinute,
+            name: previous?.name ?? null,
+            guidance: previous?.guidance ?? null,
+            policy: previous?.policy ?? { mode: 'ALL', categories: [] },
+            sourceTemplateId: previous ? (previous.sourceTemplateId ?? current.templateId) : null,
+            sourceTemplateRevisionId: previous
+              ? (previous.sourceTemplateRevisionId ?? current.templateRevisionId)
+              : null,
+            sourceLogicalSlotId: previous?.sourceLogicalSlotId ?? previous?.logicalSlotId ?? null,
+          });
+        });
+        validateSlotSet(slots);
+        resolveEffectiveAvailability({
+          date: input.date,
+          timezonePeriods: [{ effectiveDate: input.date, timezone: current.timezone }],
+          weeklyAssignments: [],
+          templates: [],
+          dateOverrides: [{
+            id: 'editor-preview', date: input.date,
+            slots: slots.map((slot, position) => ({ ...slot, id: String(position), position })),
+          }],
+        });
+      } catch (error) {
+        throw badRequest(error instanceof z.ZodError ? error.issues[0]?.message ?? 'Invalid availability.' : error instanceof Error ? error.message : 'Invalid availability.');
+      }
+      const override = await tx.dateAvailabilityOverride.upsert({
+        where: { userId_date: { userId, date: day(input.date) } },
+        create: { userId, date: day(input.date), source: 'manual' },
+        update: { source: 'manual' },
+      });
+      // Reorder safely under the unique position constraint. Existing date-slot
+      // IDs are preserved so editing one slot does not replace its neighbors.
+      const existing =
+        current.origin === 'DATE_OVERRIDE'
+          ? new Set(current.slots.map((slot) => slot.id))
+          : new Set<string>();
+      await tx.dateAvailabilitySlot.deleteMany({
+        where: { overrideId: override.id, id: { notIn: ids.filter((id) => existing.has(id)) } },
+      });
+      const occupiedPositions = new Set(current.slots.map((slot) => slot.position));
+      let temporaryPosition = 2_147_483_647;
+      for (let position = 0; position < input.windows.length; position += 1) {
+        const id = input.windows[position].id;
+        if (id && existing.has(id)) {
+          while (occupiedPositions.has(temporaryPosition)) {
+            temporaryPosition -= 1;
+          }
+          occupiedPositions.add(temporaryPosition);
+          await tx.dateAvailabilitySlot.update({
+            where: { id },
+            data: { position: temporaryPosition },
+          });
+          temporaryPosition -= 1;
+        }
+      }
+      for (let position = 0; position < input.windows.length; position += 1) {
+        const id = input.windows[position].id;
+        const data = dateSlotData([slots[position]])[0];
+        if (id && existing.has(id)) {
+          const { id: _newId, ...values } = data;
+          await tx.dateAvailabilitySlot.update({ where: { id }, data: { ...values, position } });
+        } else {
+          await tx.dateAvailabilitySlot.create({
+            data: { ...data, overrideId: override.id, position },
+          });
+        }
+      }
+      const snapshot = await resolveAvailabilityWithClient(tx, userId, input.date);
+      return { snapshot, hash: availabilitySnapshotHash(snapshot) };
+    });
   },
 
   async createTemplate(

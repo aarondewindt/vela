@@ -26,6 +26,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import { prisma } from '@/lib/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { draftService } from './service';
 import { editWorkingDraft } from './manual';
 import { generateWorkingDraft } from './generation';
@@ -36,6 +37,7 @@ import { generateStructured } from '@/lib/ai/structured';
 import { requireModelSelection } from '@/lib/model-settings/service';
 import { AiError } from '@/lib/ai/errors';
 import { plannerService } from '../service';
+import { availabilityService } from '../availability/service';
 const { schema } = jest.requireMock('@/lib/prisma');
 const suite = process.env.VELA_PLANNER_DRAFT_DB_TESTS === '1' ? describe : describe.skip;
 const date = '2030-01-07';
@@ -328,15 +330,335 @@ suite('persistent draft lifecycle on isolated PostgreSQL', () => {
     await expect(draftService.accept(owner, await command())).rejects.toMatchObject({
       code: 'CONFLICT',
     });
-    await draftService.refresh(owner, await command());
+    const observed = (await draftService.read(owner, date)).draft!.availabilityHash;
+    await prisma.dateAvailabilityOverride.create({
+      data: { userId: owner, date: at('00:00') },
+    });
+    await expect(
+      draftService.refresh(owner, { ...(await command()), expectedAvailabilityHash: observed })
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+    await draftService.refresh(owner, {
+      ...(await command()),
+      expectedAvailabilityHash: (await draftService.read(owner, date)).draft!.availabilityHash,
+    });
     expect((await draftService.read(owner, date)).draft?.conflicts).toEqual([]);
     await prisma.dailyPlan.create({
       data: { userId: owner, planDate: at('00:00'), timezone: 'UTC', status: 'ACTIVE' },
     });
-    await expect(draftService.refresh(owner, await command())).rejects.toMatchObject({
+    await expect(
+      draftService.refresh(owner, {
+        ...(await command()),
+        expectedAvailabilityHash: (await draftService.read(owner, date)).draft!.availabilityHash,
+      })
+    ).rejects.toMatchObject({
       code: 'CONFLICT',
     });
     expect((await draftService.read(owner, date)).draft?.state.blocks).toHaveLength(1);
+  });
+  it.each(['changed task', 'older draft'])(
+    'keeps %s editable and stale through edits, reload, undo and redo',
+    async (scenario) => {
+      await draftService.apply(owner, await add());
+      const before = (await draftService.read(owner, date)).draft!;
+      if (scenario === 'changed task') {
+        await prisma.task.update({ where: { id: taskId }, data: { estimatedMinutes: 75 } });
+      } else {
+        await prisma.plannerDraft.update({
+          where: { id: before.id },
+          data: { baseAvailabilitySnapshot: Prisma.DbNull },
+        });
+        await prisma.dateAvailabilityOverride.create({
+          data: { userId: owner, date: at('00:00') },
+        });
+      }
+      await editWorkingDraft(owner, {
+        ...(await command()),
+        action: 'move',
+        blockId: before.state.blocks[0].id,
+        startsAt: `${date} 11:00`,
+        endsAt: `${date} 11:30`,
+      });
+      expect((await draftService.snapshot(owner, date, true)).draft?.stale).toBe(true);
+      await draftService.history(owner, await command(), 'undo');
+      expect((await draftService.snapshot(owner, date, true)).draft?.stale).toBe(true);
+      await draftService.history(owner, await command(), 'redo');
+      expect((await draftService.read(owner, date)).draft?.state.blocks[0].startsAt).toBe(
+        at('11:00').toISOString()
+      );
+      await expect(draftService.accept(owner, await command())).rejects.toMatchObject({
+        code: 'CONFLICT',
+      });
+      await expect(draftService.snapshot(owner, date)).rejects.toMatchObject({ code: 'CONFLICT' });
+      jest.mocked(generateStructured).mockClear();
+      await expect(
+        generateWorkingDraft(owner, { ...(await command()), mode: 'ai' })
+      ).rejects.toMatchObject({ code: 'CONFLICT' });
+      expect(generateStructured).not.toHaveBeenCalled();
+      if (scenario === 'changed task') {
+        await prisma.task.update({ where: { id: taskId }, data: { estimatedMinutes: 60 } });
+      } else {
+        await prisma.dateAvailabilityOverride.deleteMany({
+          where: { userId: owner, date: at('00:00') },
+        });
+      }
+      expect((await draftService.snapshot(owner, date, true)).draft?.stale).toBe(true);
+      const current = (await draftService.read(owner, date)).draft!;
+      await draftService.refresh(owner, {
+        ...(await command()),
+        expectedAvailabilityHash: current.availabilityHash,
+      });
+      expect((await draftService.snapshot(owner, date)).draft?.stale).toBe(false);
+      expect((await draftService.read(owner, date)).draft?.state.blocks[0].startsAt).toBe(
+        at('11:00').toISOString()
+      );
+    }
+  );
+  it('records a baseline for an older draft only while its inputs are still fresh', async () => {
+    await draftService.apply(owner, await add());
+    const draft = (await draftService.read(owner, date)).draft!;
+    await prisma.plannerDraft.update({
+      where: { id: draft.id },
+      data: { baseAvailabilitySnapshot: Prisma.DbNull },
+    });
+    await editWorkingDraft(owner, {
+      ...(await command()),
+      action: 'move',
+      blockId: draft.state.blocks[0].id,
+      startsAt: `${date} 11:00`,
+      endsAt: `${date} 11:30`,
+    });
+    expect((await draftService.read(owner, date)).draft!.canRestoreAvailability).toBe(true);
+    await prisma.dateAvailabilityOverride.create({ data: { userId: owner, date: at('00:00') } });
+    const current = (await draftService.read(owner, date)).draft!;
+    await draftService.keepAvailability(owner, {
+      ...(await command()),
+      expectedAvailabilityHash: current.availabilityHash,
+    });
+    expect((await draftService.snapshot(owner, date)).draft?.stale).toBe(false);
+  });
+  it('keeps a draft editable if the active schedule changes after it was opened', async () => {
+    await draftService.apply(owner, await add());
+    const before = (await draftService.read(owner, date)).draft!;
+    await prisma.dailyPlan.create({
+      data: { userId: owner, planDate: at('00:00'), timezone: 'UTC', status: 'ACTIVE' },
+    });
+    await editWorkingDraft(owner, {
+      ...(await command()),
+      action: 'move',
+      blockId: before.state.blocks[0].id,
+      startsAt: `${date} 11:00`,
+      endsAt: `${date} 11:30`,
+    });
+    await draftService.history(owner, await command(), 'undo');
+    await draftService.history(owner, await command(), 'redo');
+    expect((await draftService.snapshot(owner, date, true)).draft?.stale).toBe(true);
+    await expect(draftService.accept(owner, await command())).rejects.toMatchObject({
+      code: 'CONFLICT',
+    });
+  });
+  it('adopts a changed Planner timezone while preserving every draft block', async () => {
+    await draftService.apply(owner, await add());
+    const before = (await draftService.read(owner, date)).draft!;
+    await prisma.plannerTimezonePeriod.create({
+      data: { userId: owner, effectiveDate: at('00:00'), timezone: 'Europe/Amsterdam' },
+    });
+    const current = (await draftService.read(owner, date)).draft!;
+    await draftService.refresh(owner, {
+      ...(await command()),
+      expectedAvailabilityHash: current.availabilityHash,
+    });
+    const after = (await draftService.read(owner, date)).draft!;
+    expect(after.state).toEqual(before.state);
+    expect(after.timezone).toBe('Europe/Amsterdam');
+    expect((await draftService.snapshot(owner, date)).draft?.stale).toBe(false);
+  });
+  it('keeps blocks outside the new local day visible as hard conflicts after timezone reconciliation', async () => {
+    await draftService.apply(owner, await add());
+    const block = (await draftService.read(owner, date)).draft!.state.blocks[0];
+    await editWorkingDraft(owner, {
+      ...(await command()),
+      action: 'move',
+      blockId: block.id,
+      startsAt: `${date} 23:00`,
+      endsAt: `${date} 23:30`,
+    });
+    await prisma.plannerTimezonePeriod.create({
+      data: { userId: owner, effectiveDate: at('00:00'), timezone: 'Pacific/Auckland' },
+    });
+    await editWorkingDraft(owner, {
+      ...(await command()),
+      action: 'move',
+      blockId: block.id,
+      startsAt: `${date} 22:00`,
+      endsAt: `${date} 22:30`,
+    });
+    const before = (await draftService.read(owner, date)).draft!;
+    expect((await draftService.snapshot(owner, date, true)).draft?.stale).toBe(true);
+    const changed = (await draftService.read(owner, date)).draft!;
+    await draftService.refresh(owner, {
+      ...(await command()),
+      expectedAvailabilityHash: changed.availabilityHash,
+    });
+    const after = (await draftService.read(owner, date)).draft!;
+    expect(after.state).toEqual(before.state);
+    expect(after.timezone).toBe('Pacific/Auckland');
+    expect(after.conflicts.some((message) => message.includes('invalid interval'))).toBe(true);
+    await expect(draftService.accept(owner, await command())).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+    });
+    await editWorkingDraft(owner, {
+      ...(await command()),
+      action: 'move',
+      blockId: block.id,
+      startsAt: `${date} 10:00`,
+      endsAt: `${date} 10:30`,
+    });
+    expect((await draftService.read(owner, date)).draft!.conflicts).toEqual([]);
+  });
+  it('keeps original blocks editable after the active plan is replaced', async () => {
+    const occurrence = await prisma.taskOccurrence.create({
+      data: {
+        userId: owner,
+        taskId,
+        occurrenceDate: at('00:00'),
+        origin: 'MANUAL',
+        status: 'SCHEDULED',
+      },
+    });
+    const plan = await prisma.dailyPlan.create({
+      data: { userId: owner, planDate: at('00:00'), timezone: 'UTC', status: 'ACTIVE' },
+    });
+    const block = await prisma.dailyBlock.create({
+      data: {
+        userId: owner,
+        planId: plan.id,
+        title: 'Original work',
+        taskOccurrenceId: occurrence.id,
+        startsAt: at('10:00'),
+        endsAt: at('10:30'),
+        durationMinutes: 30,
+        source: 'PLANNER',
+        category: 'WORK',
+      },
+    });
+    await draftService.begin(owner, await command());
+    await prisma.dailyPlan.update({ where: { id: plan.id }, data: { isCurrent: false } });
+    await prisma.dailyPlan.create({
+      data: { userId: owner, planDate: at('00:00'), timezone: 'UTC', status: 'ACTIVE', version: 2 },
+    });
+    await editWorkingDraft(owner, {
+      ...(await command()),
+      action: 'move',
+      blockId: block.id,
+      startsAt: `${date} 11:00`,
+      endsAt: `${date} 11:30`,
+    });
+    expect((await draftService.read(owner, date)).draft!.state.blocks[0].startsAt).toBe(
+      at('11:00').toISOString()
+    );
+    await draftService.history(owner, await command(), 'undo');
+    await draftService.history(owner, await command(), 'redo');
+    await expect(draftService.accept(owner, await command())).rejects.toMatchObject({
+      code: 'CONFLICT',
+    });
+  });
+  it('allows editing and removing a stale draft block whose task was deleted', async () => {
+    await draftService.apply(owner, await add());
+    const block = (await draftService.read(owner, date)).draft!.state.blocks[0];
+    await prisma.task.delete({ where: { id: taskId } });
+    await editWorkingDraft(owner, {
+      ...(await command()),
+      action: 'move',
+      blockId: block.id,
+      startsAt: `${date} 11:00`,
+      endsAt: `${date} 11:30`,
+    });
+    expect((await draftService.snapshot(owner, date, true)).draft?.stale).toBe(true);
+    expect(
+      (await draftService.read(owner, date)).draft!.conflicts.some((message) =>
+        message.includes('task that no longer exists')
+      )
+    ).toBe(true);
+    await editWorkingDraft(owner, { ...(await command()), action: 'remove', blockId: block.id });
+    const draft = (await draftService.read(owner, date)).draft!;
+    expect(draft.state.blocks).toHaveLength(0);
+    await draftService.refresh(owner, {
+      ...(await command()),
+      expectedAvailabilityHash: draft.availabilityHash,
+    });
+    expect((await draftService.snapshot(owner, date)).draft?.stale).toBe(false);
+  });
+  it('recommends keeping the schedule for guidance-only changes', async () => {
+    await draftService.apply(owner, await add());
+    const slot = await prisma.availabilityTemplateRevisionSlot.findFirstOrThrow({
+      where: { revision: { template: { userId: owner } } },
+      include: { revision: true },
+    });
+    await prisma.availabilityTemplateRevision.create({
+      data: {
+        templateId: slot.revision.templateId,
+        effectiveDate: new Date('2029-01-01T00:00:00Z'),
+        name: slot.revision.name,
+        slots: {
+          create: {
+            logicalSlotId: slot.logicalSlotId,
+            position: slot.position,
+            startMinute: slot.startMinute,
+            endMinute: slot.endMinute,
+            guidance: 'Prioritize focused work.',
+          },
+        },
+      },
+    });
+    const draft = (await draftService.read(owner, date)).draft!;
+    expect(draft.guidanceOnlyAvailabilityChange).toBe(true);
+    expect(draft.conflicts).toContain('The active schedule or relevant planning inputs changed.');
+    await draftService.refresh(owner, {
+      ...(await command()),
+      expectedAvailabilityHash: draft.availabilityHash,
+    });
+    expect((await draftService.read(owner, date)).draft!.state.blocks).toHaveLength(1);
+  });
+  it('shows availability and category mismatches as advice after keeping the schedule', async () => {
+    await draftService.apply(owner, await add());
+    await prisma.dateAvailabilityOverride.create({
+      data: { userId: owner, date: at('00:00') },
+    });
+    let draft = (await draftService.read(owner, date)).draft!;
+    await draftService.refresh(owner, {
+      ...(await command()),
+      expectedAvailabilityHash: draft.availabilityHash,
+    });
+    draft = (await draftService.read(owner, date)).draft!;
+    expect(draft.conflicts).toEqual([]);
+    expect(draft.advisories).toEqual([
+      expect.objectContaining({ code: 'AVAILABILITY', blockId: draft.state.blocks[0].id }),
+    ]);
+    const override = await prisma.dateAvailabilityOverride.findFirstOrThrow({
+      where: { userId: owner },
+    });
+    await prisma.dateAvailabilitySlot.create({
+      data: {
+        overrideId: override.id,
+        position: 0,
+        startMinute: 540,
+        endMinute: 1020,
+        policyMode: 'EXCLUDE',
+        policyCategories: ['WORK'],
+      },
+    });
+    draft = (await draftService.read(owner, date)).draft!;
+    await draftService.refresh(owner, {
+      ...(await command()),
+      expectedAvailabilityHash: draft.availabilityHash,
+    });
+    draft = (await draftService.read(owner, date)).draft!;
+    expect(draft.advisories).toEqual([
+      expect.objectContaining({ code: 'CATEGORY_POLICY', blockId: draft.state.blocks[0].id }),
+    ]);
+    await expect(draftService.accept(owner, await command())).resolves.toMatchObject({
+      draftId: draft.id,
+    });
   });
   it('keeps availability changes stale through manual edits and history navigation', async () => {
     await draftService.apply(owner, await add());
@@ -392,6 +714,30 @@ suite('persistent draft lifecycle on isolated PostgreSQL', () => {
       draftService.keepAvailability(owner, { ...request, requestId: randomUUID() })
     ).rejects.toMatchObject({ code: 'CONFLICT' });
   });
+  it('restores saved availability after manual edits with other changed inputs', async () => {
+    await draftService.apply(owner, await add());
+    const block = (await draftService.read(owner, date)).draft!.state.blocks[0];
+    await prisma.task.update({ where: { id: taskId }, data: { estimatedMinutes: 75 } });
+    await prisma.dateAvailabilityOverride.create({ data: { userId: owner, date: at('00:00') } });
+    await editWorkingDraft(owner, {
+      ...(await command()),
+      action: 'move',
+      blockId: block.id,
+      startsAt: `${date} 11:00`,
+      endsAt: `${date} 11:30`,
+    });
+    const before = (await draftService.read(owner, date)).draft!;
+    await draftService.keepAvailability(owner, {
+      ...(await command()),
+      expectedAvailabilityHash: before.availabilityHash,
+    });
+    const after = (await draftService.read(owner, date)).draft!;
+    expect(after.state).toEqual(before.state);
+    expect((await draftService.snapshot(owner, date)).draft?.stale).toBe(false);
+    expect((await availabilityService.resolve(owner, date)).snapshot.slots).toEqual([
+      expect.objectContaining({ startMinute: 540, endMinute: 1020 }),
+    ]);
+  });
   it('leaves the stale draft and saved availability intact when reconciliation generation fails', async () => {
     await draftService.apply(owner, await add());
     await prisma.dateAvailabilityOverride.create({
@@ -423,6 +769,111 @@ suite('persistent draft lifecycle on isolated PostgreSQL', () => {
         where: { override: { userId: owner, date: at('00:00') } },
       })
     ).toBe(1);
+  });
+  it('reconciles an unavailable day by removing automatic blocks and preserving manual blocks without a model call', async () => {
+    await draftService.apply(owner, { ...(await add()), origin: 'ai' });
+    await editWorkingDraft(owner, {
+      ...(await command()),
+      action: 'addLeisure',
+      startsAt: `${date} 15:00`,
+      endsAt: `${date} 15:30`,
+    });
+    const before = (await draftService.read(owner, date)).draft!;
+    const automatic = before.state.blocks.find((block) => block.taskId === taskId)!;
+    const manual = before.state.blocks.find((block) => block.source === 'MANUAL')!;
+    await prisma.dateAvailabilityOverride.create({ data: { userId: owner, date: at('00:00') } });
+    const changed = (await draftService.read(owner, date)).draft!;
+    jest.mocked(generateStructured).mockClear();
+    await generateWorkingDraft(owner, {
+      ...(await command()),
+      mode: 'ai',
+      reconcileAvailability: true,
+      expectedAvailabilityHash: changed.availabilityHash,
+    });
+    expect(generateStructured).not.toHaveBeenCalled();
+    const after = (await draftService.read(owner, date)).draft!;
+    expect(after.state.blocks.some((block) => block.id === automatic.id)).toBe(false);
+    expect(after.state.blocks.some((block) => block.id === manual.id)).toBe(true);
+    expect((await draftService.snapshot(owner, date)).draft?.stale).toBe(false);
+    await draftService.history(owner, await command(), 'undo');
+    expect(
+      (await draftService.read(owner, date)).draft!.state.blocks.some(
+        (block) => block.id === automatic.id
+      )
+    ).toBe(true);
+    await draftService.history(owner, await command(), 'redo');
+    expect(
+      (await draftService.read(owner, date)).draft!.state.blocks.some(
+        (block) => block.id === automatic.id
+      )
+    ).toBe(false);
+  });
+  it('saves an unavailable-day reconciliation with free-time constraints exactly once', async () => {
+    await draftService.apply(owner, { ...(await add()), origin: 'ai' });
+    await prisma.dateAvailabilityOverride.create({ data: { userId: owner, date: at('00:00') } });
+    const before = (await draftService.read(owner, date)).draft!;
+    const input = {
+      ...(await command()),
+      mode: 'ai' as const,
+      reconcileAvailability: true,
+      expectedAvailabilityHash: before.availabilityHash,
+      freeTimes: [{ startTime: '18:00', endTime: '19:00' }],
+    };
+    const receipt = await generateWorkingDraft(owner, input);
+    expect(await generateWorkingDraft(owner, input)).toEqual(receipt);
+    const after = (await draftService.read(owner, date)).draft!;
+    expect(after.version).toBe(before.version + 1);
+    expect(after.state.blocks).toHaveLength(0);
+    expect(after.state.freeIntervals).toHaveLength(1);
+    expect((await draftService.snapshot(owner, date)).draft?.stale).toBe(false);
+  });
+  it('regenerates after changed inputs without losing a manual stale edit', async () => {
+    await draftService.apply(owner, await add());
+    const block = (await draftService.read(owner, date)).draft!.state.blocks[0];
+    await prisma.task.update({ where: { id: taskId }, data: { estimatedMinutes: 75 } });
+    await editWorkingDraft(owner, {
+      ...(await command()),
+      action: 'move',
+      blockId: block.id,
+      startsAt: `${date} 11:00`,
+      endsAt: `${date} 11:30`,
+    });
+    const before = (await draftService.read(owner, date)).draft!;
+    jest
+      .mocked(requireModelSelection)
+      .mockResolvedValue({ provider: 'ollama', modelId: 'fixture' });
+    jest.mocked(generateStructured).mockRejectedValueOnce(new Error('Synthetic model failure'));
+    const input = {
+      ...(await command()),
+      mode: 'ai' as const,
+      reconcileAvailability: true,
+      expectedAvailabilityHash: before.availabilityHash,
+    };
+    await expect(generateWorkingDraft(owner, input)).rejects.toThrow();
+    expect((await draftService.read(owner, date)).draft).toMatchObject({
+      version: before.version,
+      state: before.state,
+    });
+    expect((await draftService.snapshot(owner, date, true)).draft?.stale).toBe(true);
+    jest.mocked(generateStructured).mockImplementation(async ({ prompt }) => {
+      const request = JSON.parse(prompt) as { availabilitySlots: { slotId: string }[] };
+      return {
+        summary: 'No automatic work',
+        slots: request.availabilitySlots.map((slot) => ({
+          slotId: slot.slotId,
+          targetTaskMinutes: 0,
+          reason: 'No work',
+          tasks: [],
+        })),
+      };
+    });
+    await generateWorkingDraft(owner, { ...input, requestId: randomUUID() });
+    const after = (await draftService.read(owner, date)).draft!;
+    expect(after.state.blocks.find((item) => item.id === block.id)).toMatchObject({
+      startsAt: at('11:00').toISOString(),
+      manualOverride: true,
+    });
+    expect((await draftService.snapshot(owner, date)).draft?.stale).toBe(false);
   });
   it('rolls promotion back if any later write fails', async () => {
     await draftService.apply(owner, await add());

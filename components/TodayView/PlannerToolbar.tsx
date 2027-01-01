@@ -8,6 +8,7 @@ import { DraftReview } from './DraftReview';
 export function PlannerToolbar({
   date,
   hasDraft,
+  stale,
   canUndo,
   canRedo,
   busy,
@@ -23,6 +24,7 @@ export function PlannerToolbar({
 }: {
   date: string;
   hasDraft: boolean;
+  stale: boolean;
   canUndo: boolean;
   canRedo: boolean;
   busy: boolean;
@@ -41,7 +43,7 @@ export function PlannerToolbar({
       <Button size="xs" variant="default" leftSection={<IconPlus size={14} />} onClick={onAddTask}>
         Add task
       </Button>
-      <Button size="xs" loading={generating} disabled={busy} onClick={onGenerate}>
+      <Button size="xs" loading={generating} disabled={busy || stale} onClick={onGenerate}>
         {hasDraft ? 'Regenerate' : 'Generate'}
       </Button>
       <DraftReview date={date} />
@@ -52,7 +54,7 @@ export function PlannerToolbar({
             color="teal"
             leftSection={<IconCheck size={14} />}
             loading={accepting}
-            disabled={busy}
+            disabled={busy || stale}
             onClick={onAccept}
           >
             Accept draft
@@ -81,7 +83,9 @@ export function PlannerToolbar({
           </Button>
         </Menu.Target>
         <Menu.Dropdown>
-          <Menu.Item onClick={onRebuild}>Rebuild future schedule…</Menu.Item>
+          <Menu.Item disabled={stale} onClick={onRebuild}>
+            Rebuild future schedule…
+          </Menu.Item>
           <Menu.Divider />
           <Menu.Item component={Link} href="/settings/planner">
             Planning settings

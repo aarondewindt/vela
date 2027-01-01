@@ -13,6 +13,7 @@ jest.mock('./service', () => ({
     history: jest.fn(),
     snapshot: jest.fn(),
     keepAvailability: jest.fn(),
+    refresh: jest.fn(),
   },
 }));
 jest.mock('./generation', () => ({
@@ -57,4 +58,12 @@ it('rejects caller-owned user IDs at the API boundary', async () => {
     code: 'BAD_REQUEST',
   });
   expect(draftService.accept).not.toHaveBeenCalled();
+});
+it('requires the reviewed availability hash when refreshing a draft', async () => {
+  await expect(caller('owner').refresh(input as any)).rejects.toMatchObject({
+    code: 'BAD_REQUEST',
+  });
+  const command = { ...input, expectedAvailabilityHash: 'a'.repeat(64) };
+  await caller('owner').refresh(command);
+  expect(draftService.refresh).toHaveBeenCalledWith('owner', command);
 });

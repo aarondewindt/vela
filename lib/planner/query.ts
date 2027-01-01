@@ -140,7 +140,11 @@ export function useApplyStandardAvailabilityMutation() {
   const utils = trpc.useUtils();
 
   return trpc.planner.applyStandardAvailability.useMutation({
-    onSuccess: (_result, { date }) => utils.planner.getDayData.invalidate({ date }),
+    onSuccess: (_result, { date, scope }) =>
+      Promise.all([
+        utils.planner.getDayData.invalidate(scope === 'recurring' ? undefined : { date }),
+        utils.planner.getDateAvailability.invalidate(scope === 'recurring' ? undefined : { date }),
+      ]),
   });
 }
 
@@ -149,6 +153,26 @@ export function useUpdateDayAvailabilityMutation() {
 
   return trpc.planner.updateDayAvailability.useMutation({
     onSuccess: (_result, { date }) => utils.planner.getDayData.invalidate({ date }),
+  });
+}
+
+export function useDateAvailabilityQuery(date: string) {
+  return trpc.planner.getDateAvailability.useQuery({ date });
+}
+
+export function useEditDateAvailabilityMutation() {
+  const utils = trpc.useUtils();
+  return trpc.planner.editDateAvailability.useMutation({
+    onSuccess: (_result, { date }) =>
+      Promise.all([
+        utils.planner.getDateAvailability.invalidate({ date }),
+        utils.planner.getDayData.invalidate({ date }),
+        utils.plannerDraft.read.invalidate({ date }),
+      ]),
+    onError: (_error, { date }) => {
+      void utils.planner.getDateAvailability.invalidate({ date });
+      void utils.planner.getDayData.invalidate({ date });
+    },
   });
 }
 

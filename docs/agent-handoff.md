@@ -2,28 +2,60 @@
 
 This Git-tracked checkpoint records significant unfinished work between agents; it is not chat history. Keep credentials and private user content out of it.
 
-## Planner #127 investigation — 2026-12-31
+## Planner #127 implementation
 
-- #126 and #69 are closed. #127 remains unfinished. New drafts persist a
-  canonical availability baseline; manual edits and history can proceed when
-  only availability changed, retaining the stale input rather than silently
-  rebasing it. Existing drafts without a baseline retain the prior conservative
-  behavior. Other changed inputs still block those edits.
+- #126 and #69 are closed. Drafts persist a canonical availability baseline;
+  stale manual edits and history retain the prior input hash and, when that
+  baseline cannot be reconstructed, a durable reconciliation marker. Older
+  drafts remain editable. If an old draft was already stale before its baseline
+  was recorded, the prior availability cannot be recovered; the UI explains
+  that current availability or cancellation must be chosen instead.
 - The draft service now supports restoring its saved availability as a detached
   override with draft-version and current-availability hash checks, or
   regenerating automatic blocks against current availability while preserving
   the old draft if inference fails. Today exposes these actions alongside the
   existing input refresh and cancellation. Generation revisions and accepted
   plans record availability snapshots.
-- #127 remains unfinished: reviewed conversation proposals, advisory mismatch
-  presentation, guidance-only recommendations, full stale-edit coverage for
-  other changed inputs and old drafts, and authenticated browser coverage need
-  work. Refresh also needs an explicit availability concurrency check. Follow
-  `PLANNER_AVAILABILITY_REDESIGN.md` for the remaining contract.
-- Focused draft and router tests pass against isolated PostgreSQL. The migration
-  has not been applied to the application's database. Next.js runtime diagnostics
-  were unavailable because no development server was running; the Today changes
-  have not been exercised in an authenticated browser.
+- Reviewed date-availability proposals and the Today date editor now use the
+  canonical resolver. Proposals require explicit application and recheck the
+  current date, owner, relevant template and availability before writing. The
+  editor preserves metadata, checks the observed input, and identifies unmigrated
+  legacy weekly hours rather than silently hiding them. Existing template and
+  assignment mutations remain outside the chat tool.
+- Draft reads include non-blocking availability and category-policy advice.
+  Explicit refresh can adopt a changed Planner timezone while preserving block
+  instants; blocks outside the new local day remain hard acceptance conflicts.
+  An active-base change still requires keeping the draft for comparison or
+  cancellation rather than silently merging schedules.
+- Refresh now requires the reviewed current availability hash, and the Today
+  stale-draft alert recommends keeping the schedule for changes confined to slot
+  names or guidance. An isolated PostgreSQL test covers a concurrent availability
+  change before refresh, as well as a guidance-only template revision.
+- `availabilityService.editDateWindows` preserves metadata and existing date-slot
+  identities, detaches inherited slots and guards legacy fallback changes. Isolated
+  PostgreSQL tests cover metadata, owner isolation, stale hashes and inherited
+  snapshots. Today no longer exposes the legacy weekly mutation, which does not
+  configure canonical assignments or scheduler availability.
+- Focused draft and router tests pass against isolated PostgreSQL. An authenticated
+  Chromium smoke test with a disposable owner and database covered the Today date
+  editor, the real conversation proposal tool, and explicit application of its
+  saved preview while a draft was open. The smoke seeded the tool result into
+  conversation history; it did not exercise a live model's tool selection. A
+  temporary Next.js server reported the correct project and routes, with no
+  configuration or active-browser session errors. The application
+  database has not been migrated by this work.
+- Further isolated PostgreSQL tests cover edits, undo/redo, failed generation,
+  reconciliation, old drafts, changed tasks, active-plan replacement, timezone
+  changes, deleted task references and advisory mismatches. An authenticated
+  Chromium smoke test also covered editing an old stale draft, undo/redo and advisory display. The
+  `20270101020000_planner_stale_manual_edits` migration adds the durable marker.
+- Explicit regeneration on a date with no slots skips the model, removes eligible
+  automatic blocks and preserves manual/protected blocks in one undoable revision.
+  Focused tests cover retained free-time constraints and idempotent retry.
+- Normal generation and acceptance controls are disabled while a draft is stale;
+  the explicit reconciliation actions and manual editing remain available.
+  Guidance-only changes copied from a weekly template also receive the
+  keep-schedule recommendation when slot provenance proves the correspondence.
 
 ## Planner #124 continuation — 2026-12-31
 

@@ -15,6 +15,7 @@ function renderToolbar(
   const props: ComponentProps<typeof PlannerToolbar> = {
     date: '2030-01-07',
     hasDraft,
+    stale: false,
     canUndo: hasDraft,
     canRedo: false,
     busy: false,
@@ -40,6 +41,16 @@ it('shows one primary generation action and no draft controls without a draft', 
   expect(screen.getByRole('button', { name: 'Review schedule' })).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Accept draft' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Cancel draft' })).not.toBeInTheDocument();
+});
+
+it('blocks normal generation and acceptance while retaining manual draft controls when stale', () => {
+  renderToolbar(true, { stale: true, canRedo: true });
+  expect(screen.getByRole('button', { name: 'Regenerate' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Accept draft' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Add task' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Redo' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Cancel draft' })).toBeEnabled();
 });
 
 it('shows the complete draft lifecycle and disables unavailable history actions', () => {

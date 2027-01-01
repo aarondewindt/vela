@@ -120,6 +120,26 @@ it('records interpretation/tool arguments/results and persists compact cards wit
     'COMPLETED'
   );
 });
+it('persists reviewed availability proposal references for conversation reload', async () => {
+  const result = {
+    date: '2030-01-07',
+    reply: 'Review availability',
+    availabilityProposalId: '00000000-0000-4000-8000-000000000009',
+  };
+  chunks = [
+    {
+      type: 'tool-input-available',
+      toolName: 'proposeDateAvailability',
+      toolCallId: 'tool-1',
+      input: { action: 'unavailable' },
+    },
+    { type: 'tool-output-available', toolCallId: 'tool-1', output: result },
+  ];
+  const { message, status } = await run();
+  expect(status).toBe('COMPLETED');
+  expect(message.parts).toContainEqual({ type: 'data-planning', data: result });
+  expect(storedPartsSchema.safeParse(message.parts).success).toBe(true);
+});
 it('disables Qwen thinking and records an actionable empty/length failure instead of a blank reply', async () => {
   finishReason = 'length';
   const { message, status, writer } = await run();

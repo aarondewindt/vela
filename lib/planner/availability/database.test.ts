@@ -92,6 +92,138 @@ suite("versioned availability persistence on isolated PostgreSQL", () => {
     }
   });
 
+  it('edits date windows against the reviewed snapshot while retaining slot metadata and identity', async () => {
+    await availabilityService.setDateOverride(owner, { date: '2026-11-05', slots: [slot()] }, now);
+    const before = await availabilityService.resolve(owner, '2026-11-05');
+    const saved = await availabilityService.editDateWindows(
+      owner,
+      {
+        date: '2026-11-05',
+        expectedHash: before.hash,
+        windows: [{ id: before.snapshot.slots[0].id, startMinute: 600, endMinute: 780 }],
+      },
+      now
+    );
+    expect(saved.snapshot.slots[0]).toMatchObject({
+      id: before.snapshot.slots[0].id,
+      startMinute: 600,
+      endMinute: 780,
+      name: 'Deep work',
+      guidance: 'Prefer difficult work.',
+      policy: { mode: 'ALLOW_ONLY', categories: ['WORK'] },
+    });
+    await expect(
+      availabilityService.editDateWindows(
+        owner,
+        {
+          date: '2026-11-05',
+          expectedHash: before.hash,
+          windows: [],
+        },
+        now
+      )
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+    await expect(
+      availabilityService.editDateWindows(
+        other,
+        {
+          date: '2026-11-05',
+          expectedHash: saved.hash,
+          windows: [],
+        },
+        now
+      )
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect((await availabilityService.resolve(owner, '2026-11-05')).snapshot.slots).toHaveLength(1);
+  });
+
+  it('copies inherited slot metadata into an independent date snapshot', async () => {
+    const template = await availabilityService.createTemplate(
+      owner,
+      { name: 'Work', slots: [slot()] },
+      now
+    );
+    await availabilityService.assignWeekday(
+      owner,
+      { weekday: 4, templateId: template.template.id },
+      now
+    );
+    const before = await availabilityService.resolve(owner, '2026-11-05');
+    const unchanged = await availabilityService.editDateWindows(owner, {
+      date: '2026-11-05', expectedHash: before.hash,
+      windows: [{ id: before.snapshot.slots[0].id, startMinute: 540, endMinute: 720 }],
+    }, now);
+    expect(unchanged.snapshot.origin).toBe('WEEKLY_ASSIGNMENT');
+    expect(unchanged.hash).toBe(before.hash);
+    const saved = await availabilityService.editDateWindows(
+      owner,
+      {
+        date: '2026-11-05',
+        expectedHash: before.hash,
+        windows: [
+          { id: before.snapshot.slots[0].id, startMinute: 600, endMinute: 780 },
+          { id: null, startMinute: 800, endMinute: 900 },
+        ],
+      },
+      now
+    );
+    expect(saved.snapshot).toMatchObject({
+      origin: 'DATE_OVERRIDE',
+      slots: expect.arrayContaining([
+        expect.objectContaining({
+          name: 'Deep work',
+          guidance: 'Prefer difficult work.',
+          policy: { mode: 'ALLOW_ONLY', categories: ['WORK'] },
+        }),
+      ]),
+    });
+    expect(saved.snapshot.slots[1]).toMatchObject({ sourceTemplateId: null, sourceTemplateRevisionId: null, sourceLogicalSlotId: null });
+    expect(
+      (await availabilityService.resolve(owner, '2026-11-12')).snapshot.slots[0]
+    ).toMatchObject({ startMinute: 540, endMinute: 720 });
+  });
+
+  it('checks legacy weekly hours before detaching an unassigned date', async () => {
+    const window = await prisma.availabilityWindow.create({
+      data: { userId: owner, weekday: 4, startMinute: 540, endMinute: 720 },
+    });
+    const before = await availabilityService.resolveForEditor(owner, '2026-11-05');
+    await prisma.availabilityWindow.update({ where: { id: window.id }, data: { endMinute: 780 } });
+    await expect(availabilityService.editDateWindows(owner, {
+      date: '2026-11-05', expectedHash: before.hash,
+      windows: [{ id: null, startMinute: 540, endMinute: 720 }],
+    }, now)).rejects.toMatchObject({ code: 'CONFLICT' });
+    const current = await availabilityService.resolveForEditor(owner, '2026-11-05');
+    const saved = await availabilityService.editDateWindows(owner, {
+      date: '2026-11-05', expectedHash: current.hash,
+      windows: [{ id: null, startMinute: 540, endMinute: 780 }],
+    }, now);
+    expect(saved.snapshot).toMatchObject({ origin: 'DATE_OVERRIDE', slots: [{ startMinute: 540, endMinute: 780 }] });
+  });
+  it('reorders existing date slots even when stored positions are sparse', async () => {
+    await availabilityService.setDateOverride(owner, { date: '2026-11-05', slots: [slot(), { ...slot(), startMinute: 780, endMinute: 900 }] }, now);
+    const original = await availabilityService.resolve(owner, '2026-11-05');
+    await prisma.dateAvailabilitySlot.update({ where: { id: original.snapshot.slots[0].id }, data: { position: 1000 } });
+    await prisma.dateAvailabilitySlot.update({ where: { id: original.snapshot.slots[1].id }, data: { position: 1001 } });
+    const before = await availabilityService.resolveForEditor(owner, '2026-11-05');
+    const saved = await availabilityService.editDateWindows(owner, {
+      date: '2026-11-05', expectedHash: before.hash,
+      windows: [...before.snapshot.slots].reverse().map(({ id, startMinute, endMinute }) => ({ id, startMinute, endMinute })),
+    }, now);
+    expect(saved.snapshot.slots.map((item) => item.id)).toEqual([...before.snapshot.slots].reverse().map((item) => item.id));
+  });
+  it('rejects a nonexistent local time without saving an override', async () => {
+    const date = '2027-03-28';
+    const before = await availabilityService.resolveForEditor(owner, date);
+    await expect(availabilityService.editDateWindows(owner, {
+      date, expectedHash: before.hash,
+      windows: [{ id: null, startMinute: 150, endMinute: 210 }],
+    }, now)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    expect(await prisma.dateAvailabilityOverride.findUnique({
+      where: { userId_date: { userId: owner, date: new Date(`${date}T00:00:00Z`) } },
+    })).toBeNull();
+  });
+
   it("keeps Planner reads available before timezone history is migrated", async () => {
     await prisma.plannerTimezonePeriod.deleteMany({ where: { userId: owner } });
     await expect(availabilityService.resolve(owner, "2026-11-05")).resolves.toMatchObject({

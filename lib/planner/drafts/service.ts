@@ -13,13 +13,15 @@ import {
   cancelDraftSchema,
   draftCommandSchema,
   draftStateSchema,
-  keepAvailabilitySchema,
+  reconcileDraftSchema,
   type DraftState,
 } from './schema';
 import {
   applyDocument,
   draftAcceptanceConflicts,
+  draftAvailabilityAdvisories,
   initialState,
+  guidanceOnlyAvailabilityChange,
   inputHash,
   validateDraft,
   scheduleHash,
@@ -73,7 +75,7 @@ async function currentState(tx: Prisma.TransactionClient, row: PlannerDraft) {
   );
 }
 function assertFresh(row: PlannerDraft, s: Snapshot, state: DraftState) {
-  if (row.baseHash !== inputHash(s, state)) {
+  if (row.requiresRefresh || row.baseHash !== inputHash(s, state)) {
     throw conflict(
       'The active schedule or relevant planning inputs changed. Your draft is saved; refresh its inputs or cancel it before starting again.'
     );
@@ -82,6 +84,11 @@ function assertFresh(row: PlannerDraft, s: Snapshot, state: DraftState) {
 // Retain the availability input used by the draft when editing after an
 // availability change. Other changed inputs must still be refreshed explicitly.
 function editingSnapshot(row: PlannerDraft, s: Snapshot, state: DraftState): Snapshot {
+  if (row.requiresRefresh) {
+    throw conflict(
+      'The draft has unreconciled planning inputs. Refresh its inputs before generating.'
+    );
+  }
   if (row.baseHash === inputHash(s, state)) {
     return s;
   }
@@ -117,6 +124,18 @@ function editingSnapshot(row: PlannerDraft, s: Snapshot, state: DraftState): Sna
   assertFresh(row, s, state);
   return s;
 }
+// For old drafts or other changed inputs, keep the old hash and mark the draft
+// stale until an explicit refresh; never silently adopt current inputs.
+function manualBaseline(row: PlannerDraft, s: Snapshot, state: DraftState): Snapshot | null {
+  try {
+    return editingSnapshot(row, s, state);
+  } catch (error) {
+    if (error instanceof TRPCError && error.code === 'CONFLICT') {
+      return null;
+    }
+    throw error;
+  }
+}
 function validateNet(
   s: Snapshot,
   base: DraftState,
@@ -131,6 +150,25 @@ function validateNet(
       message: error instanceof Error ? error.message : 'Invalid draft.',
     });
   }
+}
+function assertRebasable(row: PlannerDraft, s: Snapshot, state: DraftState) {
+  if (
+    (s.plan && ['FINALIZED', 'ARCHIVED'].includes(s.plan.status)) ||
+    s.plan?.id !== (row.basePlanId ?? undefined) ||
+    scheduleHash(initialState(s)) !== scheduleHash(draftStateSchema.parse(row.baseState))
+  ) {
+    throw conflict(
+      'The active schedule changed. Keep this saved draft for comparison, or cancel it and start again.'
+    );
+  }
+  // Validate the preserved edits in the timezone in which they were made.
+  // Any blocks outside the new local day remain visible as hard conflicts.
+  validateNet(
+    { ...s, timezone: row.timezone },
+    draftStateSchema.parse(row.baseState),
+    state,
+    'manual'
+  );
 }
 async function open(
   tx: Prisma.TransactionClient,
@@ -206,7 +244,7 @@ async function append(
   tx: Prisma.TransactionClient,
   row: PlannerDraft,
   state: DraftState,
-  s: Snapshot,
+  s: Snapshot | null,
   label: string,
   generationAvailability?: { snapshot: unknown; hash: string }
 ) {
@@ -242,7 +280,11 @@ async function append(
       version: { increment: 1 },
       cursor: row.nextRevision,
       nextRevision: { increment: 1 },
-      baseHash: inputHash(s, state),
+      baseHash: s ? inputHash(s, state) : row.baseHash,
+      requiresRefresh: s === null || row.requiresRefresh,
+      ...(!row.baseAvailabilitySnapshot && s
+        ? { baseAvailabilitySnapshot: json(s.availabilitySnapshot) }
+        : {}),
     },
   });
 }
@@ -279,7 +321,7 @@ export const draftService = {
           );
         }
         if (reconcileAvailability) {
-          editingSnapshot(row, s, state);
+          assertRebasable(row, s, state);
         } else {
           assertFresh(row, s, state);
         }
@@ -300,7 +342,11 @@ export const draftService = {
         if (reconcileAvailability) {
           await tx.plannerDraft.update({
             where: { id: row.id },
-            data: { baseAvailabilitySnapshot: json(s.availabilitySnapshot) },
+            data: {
+              baseAvailabilitySnapshot: json(s.availabilitySnapshot),
+              timezone: s.timezone,
+              requiresRefresh: false,
+            },
           });
         }
         return { draftId: row.id, version: updated.version, generationInputHash };
@@ -330,7 +376,8 @@ export const draftService = {
         select: { sequence: true, label: true, createdAt: true },
       });
       const conflicts: string[] = [];
-      if (row.baseHash !== inputHash(s, state)) {
+      const stale = row.requiresRefresh || row.baseHash !== inputHash(s, state);
+      if (stale) {
         conflicts.push('The active schedule or relevant planning inputs changed.');
       }
       conflicts.push(...draftAcceptanceConflicts(s, state));
@@ -338,13 +385,23 @@ export const draftService = {
         activePlanId: s.plan?.id ?? null,
         draft: {
           id: row.id,
+          stale,
           date,
           timezone: row.timezone,
           availabilityHash: s.availabilityHash,
+          canRestoreAvailability: Boolean(row.baseAvailabilitySnapshot),
+          guidanceOnlyAvailabilityChange: row.baseAvailabilitySnapshot
+            ? guidanceOnlyAvailabilityChange(
+                row.baseAvailabilitySnapshot as Snapshot['availabilitySnapshot'],
+                s.availabilitySnapshot,
+                s.effectiveAvailability.slots
+              )
+            : false,
           version: row.version,
           state,
           modified: scheduleHash(base) !== scheduleHash(state),
           conflicts,
+          advisories: draftAvailabilityAdvisories(s, state),
           canUndo: revisions.some((r) => r.sequence < row.cursor),
           canRedo: revisions.some((r) => r.sequence > row.cursor),
           revisions,
@@ -370,17 +427,22 @@ export const draftService = {
       input,
       'apply',
       async (tx, s, row, state) => {
-        const baseline = input.origin === 'manual' ? editingSnapshot(row, s, state) : s;
+        const baseline = input.origin === 'manual' ? manualBaseline(row, s, state) : s;
         if (input.origin !== 'manual') {
           assertFresh(row, s, state);
         }
-        if (s.plan && ['FINALIZED', 'ARCHIVED'].includes(s.plan.status)) {
+        if (
+          s.plan &&
+          ['FINALIZED', 'ARCHIVED'].includes(s.plan.status) &&
+          (input.origin !== 'manual' || baseline !== null)
+        ) {
           throw conflict('This day is finalized.');
         }
+        const editSnapshot = input.origin === 'manual' ? { ...s, timezone: row.timezone } : s;
         let next;
         try {
           next = applyDocument(
-            s,
+            editSnapshot,
             state,
             input.document,
             input.origin,
@@ -393,7 +455,18 @@ export const draftService = {
             message: error instanceof Error ? error.message : 'Invalid draft edit.',
           });
         }
-        validateNet(s, draftStateSchema.parse(row.baseState), next, 'manual');
+        const base = draftStateSchema.parse(row.baseState);
+        // A stale saved block may reference a task that no longer exists.
+        // The individual operation is validated above; complete net validation
+        // remains mandatory when reconciling and accepting the draft.
+        if (input.origin !== 'manual' || baseline !== null) {
+          validateNet(
+            input.origin === 'manual' ? withDraft(editSnapshot, base) : s,
+            base,
+            next,
+            'manual'
+          );
+        }
         const updated = await append(tx, row, next, baseline, input.label);
         return { draftId: row.id, version: updated.version };
       },
@@ -407,7 +480,7 @@ export const draftService = {
   ) {
     const input = draftCommandSchema.parse(raw);
     return request(userId, input, direction, async (tx, s, row, state) => {
-      const baseline = editingSnapshot(row, s, state);
+      const baseline = manualBaseline(row, s, state);
       const target = await tx.plannerDraftRevision.findFirst({
         where: {
           draftId: row.id,
@@ -424,7 +497,11 @@ export const draftService = {
         data: {
           cursor: target.sequence,
           version: { increment: 1 },
-          baseHash: inputHash(baseline, next),
+          baseHash: baseline ? inputHash(baseline, next) : row.baseHash,
+          requiresRefresh: baseline === null || row.requiresRefresh,
+          ...(!row.baseAvailabilitySnapshot && baseline
+            ? { baseAvailabilitySnapshot: json(baseline.availabilitySnapshot) }
+            : {}),
         },
       });
       return { draftId: row.id, version: updated.version };
@@ -451,50 +528,43 @@ export const draftService = {
   },
   // Explicit refresh is conservative: only refresh inputs when the active base is
   // unchanged and the complete draft still passes current deterministic validation.
-  async refresh(userId: string, raw: z.input<typeof draftCommandSchema>) {
-    const input = draftCommandSchema.parse(raw);
+  async refresh(userId: string, raw: z.input<typeof reconcileDraftSchema>) {
+    const input = reconcileDraftSchema.parse(raw);
     return request(userId, input, 'refresh', async (tx, s, row, state) => {
-      if (
-        s.timezone !== row.timezone ||
-        s.user.timezone !== row.timezone ||
-        s.plan?.id !== (row.basePlanId ?? undefined) ||
-        scheduleHash(initialState(s)) !== scheduleHash(draftStateSchema.parse(row.baseState))
-      ) {
-        throw conflict(
-          'The active schedule changed. Keep this saved draft for comparison, or cancel it and start from the new active schedule.'
-        );
+      if (s.availabilityHash !== input.expectedAvailabilityHash) {
+        throw conflict('Availability changed. Reload the draft before refreshing its inputs.');
       }
-      validateNet(s, draftStateSchema.parse(row.baseState), state, 'manual');
+      assertRebasable(row, s, state);
       const updated = await tx.plannerDraft.update({
         where: { id: row.id },
         data: {
           baseHash: inputHash(s, state),
           baseAvailabilitySnapshot: json(s.availabilitySnapshot),
+          timezone: s.timezone,
+          requiresRefresh: false,
           version: { increment: 1 },
         },
       });
       return { draftId: row.id, version: updated.version };
     });
   },
-  async keepAvailability(userId: string, raw: z.input<typeof keepAvailabilitySchema>) {
-    const input = keepAvailabilitySchema.parse(raw);
+  async keepAvailability(userId: string, raw: z.input<typeof reconcileDraftSchema>) {
+    const input = reconcileDraftSchema.parse(raw);
     return request(userId, input, 'keepAvailability', async (tx, s, row, state) => {
       if (s.availabilityHash !== input.expectedAvailabilityHash) {
         throw conflict('Availability changed. Reload the draft before restoring its availability.');
       }
-      const baseline = editingSnapshot(row, s, state);
       if (!row.baseAvailabilitySnapshot) {
         throw conflict(
           'This draft has no saved availability baseline. Use current availability or cancel the draft.'
         );
       }
-      if (
-        baseline.availabilitySnapshot.timezone !== s.timezone ||
-        input.date < dateInTimezone(s.timezone)
-      ) {
+      assertRebasable(row, s, state);
+      const previousAvailability = row.baseAvailabilitySnapshot as Snapshot['availabilitySnapshot'];
+      if (previousAvailability.timezone !== s.timezone || input.date < dateInTimezone(s.timezone)) {
         throw conflict('The draft availability cannot be restored for this date or timezone.');
       }
-      const slots = baseline.availabilitySnapshot.slots.map((slot) => ({
+      const slots = previousAvailability.slots.map((slot) => ({
         position: slot.position,
         startMinute: slot.startMinute,
         endMinute: slot.endMinute,
@@ -519,6 +589,7 @@ export const draftService = {
         data: {
           baseHash: inputHash(updatedSnapshot, state),
           baseAvailabilitySnapshot: json(updatedSnapshot.availabilitySnapshot),
+          requiresRefresh: false,
           version: { increment: 1 },
         },
       });
@@ -637,14 +708,18 @@ export const draftService = {
       }
       const state = await currentState(tx, row);
       if (reconcileAvailability) {
-        editingSnapshot(row, s, state);
+        assertRebasable(row, s, state);
       }
       if (!allowStale) {
         assertFresh(row, s, state);
       }
       return {
         snapshot: withDraft(s, state),
-        draft: { id: row.id, version: row.version, stale: row.baseHash !== inputHash(s, state) },
+        draft: {
+          id: row.id,
+          version: row.version,
+          stale: row.requiresRefresh || row.baseHash !== inputHash(s, state),
+        },
       };
     });
   },
@@ -661,13 +736,19 @@ export async function mutateDraft<T extends Command>(
     input,
     action,
     async (tx, s, row, state) => {
-      const baseline = editingSnapshot(row, s, state);
-      if (s.plan && ['FINALIZED', 'ARCHIVED'].includes(s.plan.status)) {
+      const baseline = manualBaseline(row, s, state);
+      if (s.plan && ['FINALIZED', 'ARCHIVED'].includes(s.plan.status) && baseline !== null) {
         throw conflict('This day is finalized.');
       }
+      const editSnapshot = { ...s, timezone: row.timezone };
       let next;
       try {
-        next = applyDocument(s, state, documentSchema.parse(build(withDraft(s, state))), 'manual');
+        next = applyDocument(
+          editSnapshot,
+          state,
+          documentSchema.parse(build(withDraft(editSnapshot, state))),
+          'manual'
+        );
       } catch (error) {
         if (error instanceof TRPCError) {
           throw error;
@@ -677,7 +758,10 @@ export async function mutateDraft<T extends Command>(
           message: error instanceof Error ? error.message : 'Invalid draft edit.',
         });
       }
-      validateNet(s, draftStateSchema.parse(row.baseState), next, 'manual');
+      const base = draftStateSchema.parse(row.baseState);
+      if (baseline !== null) {
+        validateNet(withDraft(editSnapshot, base), base, next, 'manual');
+      }
       const updated = await append(tx, row, next, baseline, 'Manual calendar edit');
       return { draftId: row.id, version: updated.version };
     },

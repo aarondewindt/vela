@@ -9,6 +9,49 @@ import {
 import type { Addition, ProposalDocument, ProposalOperation } from '../proposals/schema';
 import { wallInstant } from '../proposals/time';
 import { draftStateSchema, type DraftState } from './schema';
+import type { CanonicalAvailabilitySnapshot } from '../availability/resolver';
+import { candidateAllowedInSlot } from '../generation/slot-intent';
+
+/** Identify metadata-only slot changes for the lightweight reconciliation recommendation. */
+export function guidanceOnlyAvailabilityChange(
+  before: CanonicalAvailabilitySnapshot,
+  after: CanonicalAvailabilitySnapshot,
+  sources: { sourceTemplateId: string | null; sourceLogicalSlotId: string | null }[] = []
+) {
+  if (
+    before.schemaVersion !== after.schemaVersion ||
+    before.date !== after.date ||
+    before.timezone !== after.timezone ||
+    before.slots.length !== after.slots.length
+  ) {
+    return false;
+  }
+  let metadataChanged = false;
+  for (const [index, slot] of before.slots.entries()) {
+    const current = after.slots[index];
+    const source = sources[index];
+    const sameIdentity = slot.id === current.id && slot.origin === current.origin;
+    const detachedCopy =
+      slot.origin === 'TEMPLATE_REVISION' &&
+      current.origin === 'DATE_OVERRIDE' &&
+      source?.sourceTemplateId === before.templateId &&
+      source?.sourceLogicalSlotId === slot.id;
+    if (
+      (!sameIdentity && !detachedCopy) ||
+      slot.position !== current.position ||
+      slot.startMinute !== current.startMinute ||
+      slot.endMinute !== current.endMinute ||
+      slot.startsAt !== current.startsAt ||
+      slot.endsAt !== current.endsAt ||
+      slot.policy.mode !== current.policy.mode ||
+      fingerprint(slot.policy.categories) !== fingerprint(current.policy.categories)
+    ) {
+      return false;
+    }
+    metadataChanged ||= slot.name !== current.name || slot.guidance !== current.guidance;
+  }
+  return metadataChanged;
+}
 
 export function initialState(s: Snapshot): DraftState {
   return draftStateSchema.parse({
@@ -258,6 +301,15 @@ export function draftAcceptanceConflicts(s: Snapshot, state: DraftState, _now = 
         `Block “${block.title}” (${block.id}) has an invalid interval ${localRange(startsAt, endsAt, s.timezone)}.`
       );
     }
+    if (
+      ['PLANNED', 'IN_PROGRESS'].includes(block.status) &&
+      block.taskId &&
+      !s.tasks.some((task) => task.id === block.taskId)
+    ) {
+      conflicts.push(
+        `Block “${block.title}” (${block.id}) references a task that no longer exists. Remove or replace the block before accepting.`
+      );
+    }
   }
   for (let index = 0; index < occupied.length; index += 1) {
     const block = occupied[index];
@@ -290,6 +342,46 @@ export function draftAcceptanceConflicts(s: Snapshot, state: DraftState, _now = 
     }
   }
   return conflicts;
+}
+
+/** Availability is advisory for a manually reviewed draft and never blocks acceptance. */
+export function draftAvailabilityAdvisories(s: Snapshot, state: DraftState) {
+  return state.blocks.flatMap<{
+    code: 'AVAILABILITY' | 'CATEGORY_POLICY';
+    blockId: string;
+    message: string;
+  }>((block) => {
+    if (!['PLANNED', 'IN_PROGRESS'].includes(block.status) || block.calendarEventId) {
+      return [];
+    }
+    const slot = s.effectiveAvailability.slots.find(
+      (candidate) =>
+        new Date(block.startsAt) >= new Date(candidate.startsAt) &&
+        new Date(block.endsAt) <= new Date(candidate.endsAt)
+    );
+    if (!slot) {
+      return [
+        {
+          code: 'AVAILABILITY' as const,
+          blockId: block.id,
+          message: `“${block.title}” is outside the current availability slots.`,
+        },
+      ];
+    }
+    const task = block.taskId ? s.tasks.find((candidate) => candidate.id === block.taskId) : null;
+    const isLeisure = !block.taskId && block.category === 'LEISURE' && !block.mealKind;
+    const category = task ? (task.category ?? task.theme?.category ?? 'WORK') : 'LEISURE';
+    if ((task || isLeisure) && !candidateAllowedInSlot(category, slot.policy)) {
+      return [
+        {
+          code: 'CATEGORY_POLICY' as const,
+          blockId: block.id,
+          message: `“${block.title}” does not match the current slot's category policy.`,
+        },
+      ];
+    }
+    return [];
+  });
 }
 
 export function applyDocument(

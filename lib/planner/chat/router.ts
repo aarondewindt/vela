@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { workspaceRecords } from './records';
+import { workspaceAvailability } from './availability';
 import { TRPCError } from '@trpc/server';
 import { protectedProcedure, router } from '@/lib/trpc/server';
 import { getAiDevError } from '@/lib/ai-dev/errors';
@@ -28,6 +29,16 @@ async function call<T>(operation: () => Promise<T>): Promise<T> {
 
 const recordReference = z.object({ conversationId: z.uuid(), id: z.uuid() }).strict();
 export const plannerChatRouter = router({
+  getAvailabilityPreview: protectedProcedure
+    .input(recordReference)
+    .query(({ ctx, input }) =>
+      workspaceAvailability.get(ctx.userId, input.conversationId, input.id)
+    ),
+  resolveAvailabilityPreview: protectedProcedure
+    .input(recordReference.extend({ action: z.enum(['apply', 'discard']) }))
+    .mutation(({ ctx, input }) =>
+      workspaceAvailability.resolve(ctx.userId, input.conversationId, input.id, input.action)
+    ),
   pendingRecordPreview: protectedProcedure
     .input(conversationIdSchema)
     .query(({ ctx, input }) => workspaceRecords.pending(ctx.userId, input.id)),

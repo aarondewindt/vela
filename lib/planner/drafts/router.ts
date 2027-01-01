@@ -4,7 +4,7 @@ import {
   cancelDraftSchema,
   draftCommandSchema,
   draftDateSchema,
-  keepAvailabilitySchema,
+  reconcileDraftSchema,
 } from './schema';
 import { draftService } from './service';
 import { generateDraftSchema, generateWorkingDraft } from './generation';
@@ -41,10 +41,10 @@ export const draftRouter = router({
     .input(draftCommandSchema)
     .mutation(({ ctx, input }) => draftService.history(ctx.userId, input, 'redo')),
   refresh: protectedProcedure
-    .input(draftCommandSchema)
+    .input(reconcileDraftSchema)
     .mutation(({ ctx, input }) => draftService.refresh(ctx.userId, input)),
   keepAvailability: protectedProcedure
-    .input(keepAvailabilitySchema)
+    .input(reconcileDraftSchema)
     .mutation(({ ctx, input }) => draftService.keepAvailability(ctx.userId, input)),
   accept: protectedProcedure
     .input(draftCommandSchema)
