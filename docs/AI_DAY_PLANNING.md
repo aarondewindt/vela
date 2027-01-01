@@ -34,8 +34,8 @@ and adjacent slots remain separate boundaries.
 By default, regeneration replaces eligible future automatic placements while
 preserving manual, locked, fixed, calendar-backed and meal blocks. Explicit rebuild
 may also replace otherwise eligible manual placements, but never protected blocks.
-Category reservations and the remaining legacy generator surfaces stay compatible
-until #124 removes them; Today saves generated working-draft revisions.
+Today saves generated working-draft revisions. The legacy generator and category
+reservation workflow were retired in #124; availability slots guide placement.
 
 ## Responsibilities and persistence
 
@@ -146,7 +146,7 @@ real-model measurements and remaining manual review under #41.
 Colocated tests cover candidate eligibility/deadline propagation, per-slot intent,
 semantic fallback, malformed model references, replay and input
 validation, plus task-boundary sessions, preserved history, calendar rest,
-category reservations, leisure, recurrence, minute rounding, DST, the review buffer,
+availability slots, leisure, recurrence, minute rounding, DST, the review buffer,
 small-gap/remainder avoidance and intact later placement. Component
 checks cover generation guidance/method selection, displayed deadlines, expiry/regeneration,
 separate AI assessments and explicit acceptance.

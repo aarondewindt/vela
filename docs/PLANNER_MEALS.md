@@ -12,13 +12,11 @@ preferences. `DailyBlock.mealKind` identifies the daily instance; `(planId, meal
 is unique, including cancelled/skipped history. The migration adds columns and
 constraints without rewriting existing tasks, availability or categories.
 
-Both AI selection and the model-free deterministic alternative place enabled meals
-through the existing proposal validator **before** optional tasks/leisure. Meals
-are explicit MEAL additions represented as REST blocks, without a task occurrence
-or calendar link. They inherit current REST recovery/reservation semantics: a meal
-at least as long as the short break resets the session clock, and REST may occur
-inside category slots. No new task/category association or category migration is
-introduced. Availability and busy calendar commitments still apply.
+AI-guided planning uses deterministic placement and validation for enabled meals
+before optional tasks and leisure. Meals are explicit MEAL additions represented
+as REST blocks, without a task occurrence or calendar link. A meal at least as
+long as the short break resets the session clock. Availability and busy calendar
+commitments still apply.
 
 Automatic placement searches for a continuous block inside each preferred window,
 using the plan timezone and ten-minute preview buffer. Missing/ambiguous DST times,
@@ -44,8 +42,8 @@ The Today delete path cancels meals rather than deleting their identity. Unskip
 remains available for skipped blocks; cancelled blocks have no restore control yet.
 Changing/disabling a recurring preference does not rewrite existing meal blocks.
 Explicit clear-plan remains the existing destructive whole-plan workflow and can
-remove meal history, like other block history. The retired legacy draft API keeps
-existing meal blocks, but only the shared proposal generator adds missing meals.
+remove meal history, like other block history. The current draft workflow
+preserves meal identity and uses the shared generator to add missing meals.
 
 Proposal fingerprints include meal preferences/versions and blocks; the existing
 acceptance table locks already include their tables. Preview remains read-only,

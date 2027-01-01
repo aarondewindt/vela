@@ -1,5 +1,9 @@
 # Planner draft verification — November 3, 2026
 
+This historical report records verification at the time, before #124 retired
+category reservations and the legacy generator. See [Planner drafts](PLANNER_DRAFTS.md)
+and [Availability redesign](PLANNER_AVAILABILITY_REDESIGN.md) for current behavior.
+
 This report covers the persistent-draft redesign in #119, #59, #37 and #73.
 #120 remains open for the broader acceptance matrix and repeated daily use.
 No production deployment or existing user-data rewrite was performed. The additive

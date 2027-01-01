@@ -42,8 +42,10 @@ This Git-tracked checkpoint records significant unfinished work between agents; 
   saved preview while a draft was open. The smoke seeded the tool result into
   conversation history; it did not exercise a live model's tool selection. A
   temporary Next.js server reported the correct project and routes, with no
-  configuration or active-browser session errors. The application
-  database has not been migrated by this work.
+  configuration or active-browser session errors. The application database was
+  subsequently checked with `prisma migrate deploy` and reported all migrations
+  applied. Two later isolated live `qwen3:8b` service runs exercised actual tool
+  selection, reviewed application, and preservation of the open stale draft.
 - Further isolated PostgreSQL tests cover edits, undo/redo, failed generation,
   reconciliation, old drafts, changed tasks, active-plan replacement, timezone
   changes, deleted task references and advisory mismatches. An authenticated

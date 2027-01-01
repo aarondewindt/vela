@@ -1,14 +1,12 @@
 # Scheduler constraints and planning policies
 
-Status: policy baseline for [#31](https://github.com/aarondewindt/vela/issues/31),
-2026-10-19. Parent: [#18](https://github.com/aarondewindt/vela/issues/18).
-The existing generator remains active. This document distinguishes its behavior
-from the replacement contract. #33 now implements proposal persistence, validation
-and atomic application; see [Planning proposals](PLANNING_PROPOSALS.md) for its
-boundaries and verification. [AI day planning](AI_DAY_PLANNING.md) (#34) now uses
-the proposal path; the legacy generator remains available through its API. The session finish
-extension reflects the user's explicit choice on 2026-10-19; other new policies
-are implementation defaults for this work.
+Status: historical policy baseline for [#31](https://github.com/aarondewindt/vela/issues/31),
+2026-10-19. This document records the behavior and replacement proposals at that
+time; its descriptions of the generator, APIs, reservations, and verification are
+not current. The legacy generator and category reservation workflow were retired
+in #124. See [Planner drafts](PLANNER_DRAFTS.md), [AI day planning](AI_DAY_PLANNING.md),
+and [Availability redesign](PLANNER_AVAILABILITY_REDESIGN.md) for current behavior.
+Physical legacy data and schema are retained for the #70 destructive cutover.
 
 ## Responsibility and scope
 

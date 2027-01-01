@@ -23,6 +23,20 @@ const recordToolSchema = instructionSchema.options[2]
   .omit({ type: true })
   .partial({ query: true, task: true, theme: true });
 const dateSchema = z.object({ date: z.iso.date() }).strict();
+const availabilityToolMetadata = {
+  date: z.iso.date().optional(),
+  explanation: z.string().trim().max(500).optional(),
+};
+// Models commonly repeat the selected date and include a short explanation.
+// These fields are checked here and never enter the application instruction.
+const availabilityToolSchema = z.union([
+  availabilityInstructionSchema.options[0].extend(availabilityToolMetadata),
+  availabilityInstructionSchema.options[1].extend(availabilityToolMetadata),
+  availabilityInstructionSchema.options[2].extend(availabilityToolMetadata),
+  availabilityInstructionSchema.options[3].extend(availabilityToolMetadata),
+  z.object({ mode: z.literal('UNAVAILABLE'), ...availabilityToolMetadata }).strict(),
+  z.object({ action: z.literal('markUnavailable'), ...availabilityToolMetadata }).strict(),
+]);
 const actionSchema = z.discriminatedUnion('type', [
   instructionSchema.options[6].extend({
     blockQuery: instructionSchema.options[6].shape.blockQuery.default(null),
@@ -188,13 +202,25 @@ export function planningTools(
     }),
     proposeDateAvailability: tool({
       description:
-        'Prepare a reviewed availability change for the selected date only. Edit existing slots by exact slot ID, apply an owned existing template as a date snapshot, reset to the weekly assignment, or mark the date unavailable. Never apply the preview yourself.',
-      inputSchema: availabilityInstructionSchema,
-      execute: (instruction) =>
+        'Prepare a reviewed availability change for the selected date only. Use action "edit" with edits, "template" with templateId, "reset", or "unavailable". Edit existing slots by exact slot ID. Never apply the preview yourself.',
+      inputSchema: availabilityToolSchema,
+      execute: (input) =>
         sequential(async () => {
           if (!conversationId || !workspaceDate) {
             throw new Error('Workspace conversation required.');
           }
+          if (input.date && input.date !== workspaceDate) {
+            throw new TRPCError({
+              code: 'BAD_REQUEST',
+              message: 'Availability proposals must target the selected date.',
+            });
+          }
+          const { date: _date, explanation: _explanation, ...operation } = input;
+          const instruction = availabilityInstructionSchema.parse(
+            'mode' in operation || operation.action === 'markUnavailable'
+              ? { action: 'unavailable' }
+              : operation
+          );
           const preview = await workspaceAvailability.propose(
             userId,
             conversationId,

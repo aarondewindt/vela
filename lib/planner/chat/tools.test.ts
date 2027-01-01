@@ -94,6 +94,39 @@ it('creates a date-bound availability preview and exposes no apply tool', async 
     })
   ).rejects.toThrow();
 });
+it.each([
+  { action: 'unavailable', date, explanation: 'Mark this date unavailable' },
+  { mode: 'UNAVAILABLE', date, explanation: 'Mark this date unavailable' },
+  { action: 'markUnavailable', date, explanation: 'Mark this date unavailable' },
+])(
+  'accepts observed model arguments while binding the proposal to the selected date',
+  async (input) => {
+    jest.mocked(workspaceAvailability.propose).mockResolvedValue({ id } as any);
+    const tools = planningTools('owner', `${id}:message`, undefined, 'UTC', undefined, id, date);
+    await execute(tools, 'proposeDateAvailability', input);
+    expect(workspaceAvailability.propose).toHaveBeenCalledWith(
+      'owner',
+      id,
+      expect.any(String),
+      date,
+      { action: 'unavailable' },
+      'message'
+    );
+  }
+);
+it('rejects a different date, conflicting modes, and unsupported availability operations', async () => {
+  const tools = planningTools('owner', `${id}:message`, undefined, 'UTC', undefined, id, date);
+  await expect(
+    execute(tools, 'proposeDateAvailability', { action: 'unavailable', date: '2030-01-08' })
+  ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+  await expect(
+    execute(tools, 'proposeDateAvailability', { action: 'reset', mode: 'UNAVAILABLE' })
+  ).rejects.toThrow();
+  await expect(
+    execute(tools, 'proposeDateAvailability', { mode: 'ARCHIVE_TEMPLATE' })
+  ).rejects.toThrow();
+  expect(workspaceAvailability.propose).not.toHaveBeenCalled();
+});
 it('keeps generation guidance bounded and preserves the latest request', () => {
   const latest = 'Clean for an hour then prioritize thesis';
   expect(planningGuidance(latest, 'x'.repeat(2000))).toHaveLength(2000);
